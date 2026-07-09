@@ -17,7 +17,8 @@ export const C = {
 
 export const RACKS = ['A1', 'A2', 'A3', 'B1', 'B2', 'C1', 'C2'];
 
-export const CATEGORY_COLORS = { 'Fever & Pain': '#E14F42', 'Antibiotics': '#B8352A', 'General Health': '#1FA35C', 'Allergy': '#F0A623', 'Respiratory': '#4285F1', 'Digestive': '#EE7D1F', 'Mental Health': '#7A1F17', 'Baby Care': '#3D1E6D' };
+export const CATEGORY_COLORS = { 'Fever & Pain': '#E14F42', 'Antibiotics': '#B8352A', 'General Health': '#1FA35C', 'Allergy': '#F0A623', 'Respiratory': '#4285F1', 'Digestive': '#EE7D1F', 'Mental Health': '#7A1F17', 'Baby Care': '#3D1E6D', 'Other': '#7C8590' };
+export const ALL_CATEGORIES = Object.keys(CATEGORY_COLORS);
 
 export const SCHEDULE_INFO = {
   'H': { label: 'Schedule H', desc: 'Prescription-only மருந்து — Doctor Prescription கட்டாயம்', color: '#E14F42' },
@@ -62,6 +63,8 @@ export const Icon = ({ name, size = 20, color = 'currentColor' }) => {
     qr: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM16 14h1.5v1.5M20 14v3M14 18v2M17.5 17.5H20M14 14h.01" fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round"/>,
     gallery: <path d="M4 4h16v16H4z M4 15l4-4 3 3 5-5 4 4 M9 9a1 1 0 100-2 1 1 0 000 2z" fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round"/>,
     logout: <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4 M16 17l5-5-5-5 M21 12H9" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>,
+    edit: <path d="M12 20h9 M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke={color} strokeWidth="1.7" strokeLinejoin="round"/>,
+    upload: <path d="M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4 M17 9l-5-5-5 5 M12 4v13" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24">{icons[name]}</svg>;
 };

@@ -1,0 +1,132 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { C, Icon } from '../lib/constants.jsx';
+
+// Full-screen camera capture: live getUserMedia preview -> capture to JPEG data URL,
+// with a gallery file-picker fallback (also used when the camera is unavailable/denied).
+export default function CameraCaptureModal({ title = 'Photo எடு', onCapture, onClose }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const [error, setError] = useState('');
+  const [starting, setStarting] = useState(true);
+  const [capturedUrl, setCapturedUrl] = useState(null);
+
+  const stopStream = () => {
+    streamRef.current?.getTracks().forEach(t => t.stop());
+    streamRef.current = null;
+  };
+
+  const startCamera = async () => {
+    setStarting(true);
+    setError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStarting(false);
+      setError('இந்த Browser-ல் Camera Access Support இல்லை. Chrome/Edge (Android அல்லது Desktop) பயன்படுத்துங்க. / Camera access isn\'t supported in this browser — use Chrome or Edge.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      setStarting(false);
+    } catch (err) {
+      setStarting(false);
+      setError(err.name === 'NotAllowedError'
+        ? 'Camera Permission கொடுக்கவில்லை. Browser Address Bar-ல் Camera Icon Click பண்ணி Allow பண்ணுங்க. / Camera permission was denied — allow it from the browser address bar.'
+        : `Camera Access முடியவில்லை: ${err.message} / Could not access the camera.`);
+    }
+  };
+
+  useEffect(() => {
+    startCamera();
+    return () => stopStream();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const capture = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    setCapturedUrl(canvas.toDataURL('image/jpeg', 0.85));
+    stopStream();
+  };
+
+  const retake = () => {
+    setCapturedUrl(null);
+    startCamera();
+  };
+
+  const confirmCaptured = () => {
+    stopStream();
+    onCapture(capturedUrl);
+  };
+
+  const handleFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { stopStream(); onCapture(reader.result); };
+    reader.readAsDataURL(file);
+  };
+
+  const handleClose = () => { stopStream(); onClose(); };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(10,10,14,0.95)', zIndex: 400, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+      <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFile} style={{ display: 'none' }} />
+      <div style={{ color: C.white, fontSize: 14, fontWeight: 700, marginBottom: 14 }}>{title}</div>
+
+      {error && (
+        <div style={{ background: C.white, borderRadius: 16, padding: 22, maxWidth: 340, width: '100%', textAlign: 'center' }}>
+          <Icon name="alert" size={28} color={C.coral} />
+          <div style={{ fontSize: 12.5, color: C.ink, marginTop: 10, lineHeight: 1.6 }}>{error}</div>
+          <button onClick={() => fileInputRef.current?.click()} style={{ marginTop: 16, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, background: C.green, color: C.white, border: 'none', borderRadius: 12, padding: 13, fontWeight: 700, cursor: 'pointer' }}>
+            <Icon name="gallery" size={16} color={C.white} /> Gallery-ல் இருந்து Choose பண்ணு
+          </button>
+          <button onClick={handleClose} style={{ marginTop: 10, width: '100%', background: 'none', border: 'none', color: C.grey, padding: 10, cursor: 'pointer' }}>மூடு</button>
+        </div>
+      )}
+
+      {!error && !capturedUrl && (
+        <>
+          <div style={{ width: '100%', maxWidth: 380, aspectRatio: '3/4', background: '#111', borderRadius: 18, overflow: 'hidden', position: 'relative' }}>
+            <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+            {starting && (
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, color: C.white }}>
+                <div style={{ width: 30, height: 30, borderRadius: '50%', border: `3px solid rgba(255,255,255,0.25)`, borderTopColor: C.white, animation: 'spin 0.8s linear infinite' }} />
+                <span style={{ fontSize: 12 }}>Camera Start ஆகுது...</span>
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 18, marginTop: 22, alignItems: 'center' }}>
+            <button onClick={() => fileInputRef.current?.click()} style={{ width: 46, height: 46, borderRadius: '50%', border: `2px solid ${C.white}`, background: 'rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="Gallery">
+              <Icon name="gallery" size={18} color={C.white} />
+            </button>
+            <button onClick={capture} disabled={starting} style={{ width: 68, height: 68, borderRadius: '50%', border: `4px solid ${C.white}`, background: starting ? '#666' : C.blue, cursor: starting ? 'default' : 'pointer' }} title="Capture" />
+            <button onClick={handleClose} style={{ width: 46, height: 46, borderRadius: '50%', border: `2px solid ${C.white}`, background: 'rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="Close">
+              <Icon name="x" size={18} color={C.white} />
+            </button>
+          </div>
+          <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, marginTop: 10 }}>Gallery · Capture · Close</div>
+        </>
+      )}
+
+      {!error && capturedUrl && (
+        <>
+          <img src={capturedUrl} alt="captured" style={{ width: '100%', maxWidth: 380, borderRadius: 18, objectFit: 'cover' }} />
+          <div style={{ display: 'flex', gap: 12, marginTop: 20, width: '100%', maxWidth: 380 }}>
+            <button onClick={retake} style={{ flex: 1, padding: 14, borderRadius: 12, border: `1.5px solid ${C.white}`, background: 'none', color: C.white, fontWeight: 700, cursor: 'pointer' }}>மறுபடியும் எடு</button>
+            <button onClick={confirmCaptured} style={{ flex: 1, padding: 14, borderRadius: 12, border: 'none', background: C.green, color: C.white, fontWeight: 700, cursor: 'pointer' }}>Use பண்ணு</button>
+          </div>
+        </>
+      )}
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ export function rowToBill(row) {
   return {
     id: row.id,
     date: row.bill_date,
+    dateISO: row.created_at ? row.created_at.split('T')[0] : '',
     time: row.bill_time,
     doctor: row.doctor,
     customerName: row.customer_name || '',
@@ -22,6 +23,7 @@ export function rowToPurchase(row) {
     items: row.items || [],
     total: Number(row.total),
     date: row.purchase_date,
+    dateISO: row.created_at ? row.created_at.split('T')[0] : '',
   };
 }
 
@@ -33,6 +35,7 @@ export function rowToOrder(row) {
     phone: row.phone || '',
     amount: Number(row.amount),
     delivery: row.delivery,
+    paymentMethod: row.payment_method || 'upi',
     status: row.status,
     date: row.order_date,
   };
@@ -46,6 +49,7 @@ export function orderToRow(o) {
     phone: o.phone || null,
     amount: o.amount,
     delivery: o.delivery,
+    payment_method: o.paymentMethod || 'upi',
     status: o.status || 'paid',
     order_date: o.date,
   };
@@ -81,4 +85,47 @@ export function reorderToRow(entry) {
   if (entry.supplier !== undefined) row.supplier = entry.supplier;
   if (entry.reminderDate !== undefined) row.reminder_date = entry.reminderDate || null;
   return row;
+}
+
+export function rowToDoctor(row) {
+  return { id: row.id, name: row.name, regNo: row.reg_no || '', phone: row.phone || '' };
+}
+export function doctorToRow(d) {
+  return { name: d.name, reg_no: d.regNo || null, phone: d.phone || null };
+}
+
+export function rowToCustomer(row) {
+  return { id: row.id, name: row.name, age: row.age || '', phone: row.phone || '' };
+}
+export function customerToRow(c) {
+  return { name: c.name, age: c.age || null, phone: c.phone || null };
+}
+
+export function rowToSupplier(row) {
+  return { id: row.id, name: row.name, gstin: row.gstin || '', address: row.address || '', phone: row.phone || '' };
+}
+export function supplierToRow(s) {
+  return { name: s.name, gstin: s.gstin || null, address: s.address || null, phone: s.phone || null };
+}
+
+export function rowToCompanyProfile(row) {
+  return {
+    name: row.name,
+    tagline: row.tagline || '',
+    gstin: row.gstin || '',
+    address: row.address || '',
+    phone: row.phone || '',
+    logo: row.logo || null,
+  };
+}
+export function companyProfileToRow(p) {
+  return {
+    name: p.name,
+    tagline: p.tagline || null,
+    gstin: p.gstin || null,
+    address: p.address || null,
+    phone: p.phone || null,
+    logo: p.logo || null,
+    updated_at: new Date().toISOString(),
+  };
 }
