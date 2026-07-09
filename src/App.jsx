@@ -23,6 +23,7 @@ export default function App() {
   const [scannedItems, setScannedItems] = useState([]);
   const [scannedSupplier, setScannedSupplier] = useState(null);
   const [scannedPhoto, setScannedPhoto] = useState(null);
+  const [addedCount, setAddedCount] = useState(0);
   const [purchases, setPurchases] = useState([]);
   const [cart, setCart] = useState([]);
   const [rxWarning, setRxWarning] = useState(null);
@@ -132,9 +133,58 @@ export default function App() {
     if (purchaseErr) console.error(purchaseErr);
     else setPurchases(prev => [rowToPurchase(insertedPurchase), ...prev]);
 
+    setAddedCount(scannedItems.length);
     setScanState('idle');
     setScannedItems([]);
     setScannedSupplier(null);
+    setScreen('added');
+  };
+
+  // Manual Purchase Entry — each line either restocks an existing product
+  // (matchedId set) or introduces a brand-new one (matchedId null).
+  const confirmManualPurchase = async (supplier, lineItems) => {
+    const updates = [];
+    const newRows = [];
+    for (const line of lineItems) {
+      if (line.matchedId) {
+        const current = stock.find(s => s.id === line.matchedId);
+        const newQty = (current?.qty || 0) + line.qty;
+        updates.push({ id: line.matchedId, fields: { qty: newQty, rate: line.rate, batch: line.batch || current?.batch, expiry: line.expiry || current?.expiry } });
+      } else {
+        newRows.push({
+          name: line.name, category: line.category || 'Other', composition: line.composition || '',
+          mfr: line.mfr || '', batch: line.batch || '', hsn: line.hsn || '', pack: line.pack || '',
+          qty: line.qty, mrp: line.mrp, rate: line.rate, gst: line.gst || 5,
+          expiry: line.expiry || null, schedule: line.schedule || 'None', rack: line.rack || '', catalogue: false,
+        });
+      }
+    }
+
+    await Promise.all(updates.map(u => supabase.from('stock').update(u.fields).eq('id', u.id)));
+    setStock(prev => prev.map(s => {
+      const u = updates.find(x => x.id === s.id);
+      return u ? { ...s, ...u.fields } : s;
+    }));
+
+    if (newRows.length > 0) {
+      const { data: insertedStock, error: stockErr } = await supabase.from('stock').insert(newRows).select();
+      if (stockErr) { console.error(stockErr); alert('புது Products சேர்க்க முடியவில்லை: ' + stockErr.message); return; }
+      setStock(prev => [...prev, ...insertedStock]);
+    }
+
+    const purchaseTotal = lineItems.reduce((s, it) => s + it.rate * it.qty, 0);
+    const purchaseRow = {
+      id: 'PUR' + (200 + purchases.length + 1),
+      supplier,
+      items: lineItems.map(it => ({ name: it.name, qty: it.qty, rate: it.rate })),
+      total: purchaseTotal,
+      purchase_date: new Date().toLocaleDateString('ta-IN'),
+    };
+    const { data: insertedPurchase, error: purchaseErr } = await supabase.from('purchases').insert(purchaseRow).select().single();
+    if (purchaseErr) { console.error(purchaseErr); alert('Purchase Save ஆகவில்லை: ' + purchaseErr.message); return; }
+    setPurchases(prev => [rowToPurchase(insertedPurchase), ...prev]);
+
+    setAddedCount(lineItems.length);
     setScreen('added');
   };
 
@@ -286,6 +336,12 @@ export default function App() {
     if (error) console.error(error);
   };
 
+  const updateProduct = async (id, fields) => {
+    setStock(prev => prev.map(s => s.id === id ? { ...s, ...fields } : s));
+    const { error } = await supabase.from('stock').update(fields).eq('id', id);
+    if (error) { console.error(error); alert('Product Update ஆகவில்லை: ' + error.message); }
+  };
+
   const updateProductImage = async (id, imageDataUrl) => {
     setStock(prev => prev.map(s => s.id === id ? { ...s, image: imageDataUrl } : s));
     const { error } = await supabase.from('stock').update({ image: imageDataUrl }).eq('id', id);
@@ -358,9 +414,11 @@ export default function App() {
       )}
       {screen === 'profile' && <CompanyProfileScreen profile={companyProfile} onSave={updateCompanyProfile} onBack={() => setScreen('home')} />}
       {screen === 'purchase' && (
-        <PurchaseScreen scanState={scanState} scannedItems={scannedItems} scannedSupplier={scannedSupplier} scannedPhoto={scannedPhoto} onScan={simulateScan} onConfirm={confirmScannedStock} onBack={() => { setScreen('home'); setScanState('idle'); setScannedItems([]); setScannedSupplier(null); setScannedPhoto(null); }} />
+        <PurchaseScreen scanState={scanState} scannedItems={scannedItems} scannedSupplier={scannedSupplier} scannedPhoto={scannedPhoto} onScan={simulateScan} onConfirm={confirmScannedStock}
+          stock={stock} suppliers={suppliers} onSubmitManualPurchase={confirmManualPurchase}
+          onBack={() => { setScreen('home'); setScanState('idle'); setScannedItems([]); setScannedSupplier(null); setScannedPhoto(null); }} />
       )}
-      {screen === 'added' && <AddedSuccessScreen count={scannedItems.length || 3} onDone={() => setScreen('home')} />}
+      {screen === 'added' && <AddedSuccessScreen count={addedCount} onDone={() => setScreen('home')} />}
       {screen === 'billing' && (
         <BillingScreen stock={stock} cart={cart} addToCart={addToCart} updateCartQty={updateCartQty} removeFromCart={removeFromCart}
           doctors={doctors} onAddDoctor={addDoctor} selectedDoctor={selectedDoctor} setSelectedDoctor={setSelectedDoctor}
@@ -377,7 +435,7 @@ export default function App() {
       )}
       {screen === 'stock' && <StockScreen stock={stock} onBack={() => setScreen('home')} reorderList={reorderList} addToReorder={addToReorder} removeFromReorder={removeFromReorder} updateReorder={updateReorder}
         suppliers={suppliers} onAddSupplier={addSupplier} customers={customers} onAddCustomer={addCustomer}
-        onAddProduct={addProduct} onUpdateStockQty={updateStockQty} onImportExcel={importExcelProducts} />}
+        onAddProduct={addProduct} onUpdateStockQty={updateStockQty} onUpdateProduct={updateProduct} onImportExcel={importExcelProducts} />}
       {screen === 'catalogue' && <CatalogueScreen stock={stock} onToggleCatalogue={toggleCatalogue} onUpdateImage={updateProductImage} onBack={() => setScreen('home')} onOpenProduct={(p) => { setCatalogueProduct(p); setScreen('product-detail'); }} />}
       {screen === 'product-detail' && catalogueProduct && (
         <ProductDetailScreen product={catalogueProduct} onBack={() => setScreen('catalogue')} onPlaceOrder={placeOrder} />
@@ -595,24 +653,44 @@ function CompanyProfileScreen({ profile, onSave, onBack }) {
 }
 
 // ============ PURCHASE ============
-function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto, onScan, onConfirm, onBack }) {
+function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto, onScan, onConfirm, onBack, stock, suppliers, onSubmitManualPurchase }) {
   const [showCamera, setShowCamera] = useState(false);
+  const [showManualEntry, setShowManualEntry] = useState(false);
 
   return (
     <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream }}>
       <TopBar title="Purchase Bill Photo" onBack={onBack} />
       <div style={{ padding: 20 }}>
         {scanState === 'idle' && (
-          <div onClick={() => setShowCamera(true)} style={{ border: `2.5px dashed ${C.blue}55`, borderRadius: 20, padding: '54px 24px', textAlign: 'center', cursor: 'pointer', background: '#EFF4FE' }}>
-            <div style={{ width: 76, height: 76, borderRadius: '50%', background: C.white, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 18px', boxShadow: '0 8px 20px rgba(66,133,241,0.22)' }}>
-              <Icon name="camera" size={32} color={C.blue} />
+          <>
+            <div onClick={() => setShowCamera(true)} style={{ border: `2.5px dashed ${C.blue}55`, borderRadius: 20, padding: '54px 24px', textAlign: 'center', cursor: 'pointer', background: '#EFF4FE', marginBottom: 14 }}>
+              <div style={{ width: 76, height: 76, borderRadius: '50%', background: C.white, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 18px', boxShadow: '0 8px 20px rgba(66,133,241,0.22)' }}>
+                <Icon name="camera" size={32} color={C.blue} />
+              </div>
+              <div style={{ fontSize: 16.5, fontWeight: 700, color: C.ink, marginBottom: 6 }}>Bill-ஐ Photo எடுங்க</div>
+              <div style={{ fontSize: 12.5, color: C.grey, marginBottom: 22 }}>Table Mேல வையுங்க, தெளிவா Photo எடுங்க</div>
+              <button style={{ background: C.blue, color: C.white, border: 'none', borderRadius: 26, padding: '13px 26px', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }} onClick={(e) => { e.stopPropagation(); setShowCamera(true); }}>
+                <Icon name="camera" size={16} color={C.white} /> Photo எடு
+              </button>
             </div>
-            <div style={{ fontSize: 16.5, fontWeight: 700, color: C.ink, marginBottom: 6 }}>Bill-ஐ Photo எடுங்க</div>
-            <div style={{ fontSize: 12.5, color: C.grey, marginBottom: 22 }}>Table Mேல வையுங்க, தெளிவா Photo எடுங்க</div>
-            <button style={{ background: C.blue, color: C.white, border: 'none', borderRadius: 26, padding: '13px 26px', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 }} onClick={(e) => { e.stopPropagation(); setShowCamera(true); }}>
-              <Icon name="camera" size={16} color={C.white} /> Photo எடு
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 14px' }}>
+              <div style={{ flex: 1, height: 1, background: '#EEF0F4' }} />
+              <span style={{ fontSize: 11, color: '#B0B8C4' }}>அல்லது</span>
+              <div style={{ flex: 1, height: 1, background: '#EEF0F4' }} />
+            </div>
+
+            <button onClick={() => setShowManualEntry(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 14px', borderRadius: 14, border: `1.5px solid ${C.indigo}33`, background: C.lavender, cursor: 'pointer', textAlign: 'left' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 10, background: C.indigo, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="edit" size={16} color={C.white} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: C.ink }}>மேனுவலாக Purchase Entry போடு</div>
+                <div style={{ fontSize: 10.5, color: C.grey }}>Supplier, Invoice, Products எல்லாம் நேரடியா Type பண்ணுங்க</div>
+              </div>
+              <Icon name="arrow" size={16} color={C.indigo} />
             </button>
-          </div>
+          </>
         )}
 
         {showCamera && (
@@ -621,6 +699,12 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
             onCapture={(dataUrl) => { setShowCamera(false); onScan(dataUrl); }}
             onClose={() => setShowCamera(false)}
           />
+        )}
+
+        {showManualEntry && (
+          <ManualPurchaseEntryModal stock={stock} suppliers={suppliers}
+            onSubmit={async (supplier, lineItems) => { await onSubmitManualPurchase(supplier, lineItems); setShowManualEntry(false); }}
+            onClose={() => setShowManualEntry(false)} />
         )}
 
         {scanState === 'scanning' && (
@@ -686,6 +770,163 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
             <div style={{ marginTop: 14, fontSize: 11, color: '#B0B8AE', textAlign: 'center' }}>💡 Demo Simulation — Stage 2-ல் Real AI Reading வேலை செய்யும்</div>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ============ MANUAL PURCHASE ENTRY (no photo — type everything directly) ============
+function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose }) {
+  const [supplierId, setSupplierId] = useState('new');
+  const [newSupplier, setNewSupplier] = useState({ name: '', gstin: '', address: '', phone: '' });
+  const [invoiceNo, setInvoiceNo] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [lineItems, setLineItems] = useState([
+    { key: Date.now(), name: '', matchedId: null, qty: '', rate: '', mrp: '', category: 'Other', gst: '5', schedule: 'None', batch: '', expiry: '', pack: '', hsn: '', mfr: '', composition: '', rack: '' },
+  ]);
+  const [submitting, setSubmitting] = useState(false);
+
+  const selectedSupplier = suppliers.find(s => String(s.id) === supplierId);
+  const supplierValid = supplierId === 'new' ? !!newSupplier.name : !!selectedSupplier;
+
+  const updateLine = (key, patch) => setLineItems(prev => prev.map(l => l.key === key ? { ...l, ...patch } : l));
+  const handleNameChange = (key, value) => {
+    const matched = stock.find(s => s.name.toLowerCase() === value.trim().toLowerCase());
+    updateLine(key, {
+      name: value,
+      matchedId: matched ? matched.id : null,
+      ...(matched ? { mrp: matched.mrp, category: matched.category, gst: matched.gst, schedule: matched.schedule, rack: matched.rack } : {}),
+    });
+  };
+  const addLine = () => setLineItems(prev => [...prev, { key: Date.now(), name: '', matchedId: null, qty: '', rate: '', mrp: '', category: 'Other', gst: '5', schedule: 'None', batch: '', expiry: '', pack: '', hsn: '', mfr: '', composition: '', rack: '' }]);
+  const removeLine = (key) => setLineItems(prev => prev.filter(l => l.key !== key));
+
+  const total = lineItems.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+  const linesValid = lineItems.length > 0 && lineItems.every(l => l.name.trim() && Number(l.qty) > 0 && Number(l.rate) > 0 && (l.matchedId || Number(l.mrp) > 0));
+  const canSubmit = supplierValid && invoiceNo.trim() && linesValid && !submitting;
+
+  const handleSubmit = async () => {
+    setSubmitting(true);
+    const supplier = supplierId === 'new'
+      ? { name: newSupplier.name, gstin: newSupplier.gstin, address: newSupplier.address, invoiceNo, invoiceDate }
+      : { name: selectedSupplier.name, gstin: selectedSupplier.gstin, address: selectedSupplier.address, invoiceNo, invoiceDate };
+    const preparedLines = lineItems.map(l => ({
+      name: l.name.trim(), matchedId: l.matchedId, qty: Number(l.qty), rate: Number(l.rate), mrp: l.matchedId ? undefined : Number(l.mrp),
+      category: l.category, gst: Number(l.gst), schedule: l.schedule, batch: l.batch, expiry: l.expiry || null, pack: l.pack, hsn: l.hsn, mfr: l.mfr, composition: l.composition, rack: l.rack,
+    }));
+    await onSubmit(supplier, preparedLines);
+    setSubmitting(false);
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 200 }}>
+      <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', padding: 20 }}>
+        <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
+        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>மேனுவலாக Purchase Entry</div>
+
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Supplier</div>
+        <select value={supplierId} onChange={e => setSupplierId(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, marginBottom: 10, background: C.white }}>
+          <option value="new">+ புது Supplier Type பண்ணு</option>
+          {suppliers.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+        </select>
+        {supplierId === 'new' && (
+          <>
+            <FieldInput label="Supplier பெயர் *" value={newSupplier.name} onChange={v => setNewSupplier({ ...newSupplier, name: v })} placeholder="AGS Pharmaceuticals" />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <FieldInput label="GSTIN" value={newSupplier.gstin} onChange={v => setNewSupplier({ ...newSupplier, gstin: v })} flex />
+              <FieldInput label="Phone" value={newSupplier.phone} onChange={v => setNewSupplier({ ...newSupplier, phone: v.replace(/[^0-9]/g, '') })} flex numeric />
+            </div>
+            <FieldInput label="Address" value={newSupplier.address} onChange={v => setNewSupplier({ ...newSupplier, address: v })} />
+          </>
+        )}
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <FieldInput label="Invoice Number *" value={invoiceNo} onChange={setInvoiceNo} placeholder="INV-2607-0512" flex />
+          <div style={{ flex: 1, marginBottom: 12 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Invoice Date</div>
+            <input type="date" value={invoiceDate} onChange={e => setInvoiceDate(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
+          </div>
+        </div>
+
+        <div style={{ height: 1, background: '#EEF0F4', margin: '6px 0 14px' }} />
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink, marginBottom: 10 }}>Products</div>
+
+        {lineItems.map((line, idx) => (
+          <div key={line.key} style={{ background: '#F7F7F9', borderRadius: 14, padding: 14, marginBottom: 10 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
+              <div style={{ flex: 1 }}>
+                <input value={line.name} onChange={e => handleNameChange(line.key, e.target.value)} placeholder="Product பெயர் (உதா: Paracetamol 500mg)"
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, background: C.white }} />
+                {line.name.trim() && (
+                  <div style={{ fontSize: 10, fontWeight: 700, marginTop: 4, color: line.matchedId ? C.green : C.orange }}>
+                    {line.matchedId ? '✓ Stock-ல் உண்டு — Qty Add ஆகும்' : '+ புது Product — Stock-ல் இல்லை'}
+                  </div>
+                )}
+              </div>
+              {lineItems.length > 1 && (
+                <button onClick={() => removeLine(line.key)} style={{ width: 30, height: 30, borderRadius: 8, border: 'none', background: '#FDEDEA', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
+                  <Icon name="x" size={13} color={C.coral} />
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <FieldInput label="Qty *" value={line.qty} onChange={v => updateLine(line.key, { qty: v.replace(/[^0-9]/g, '') })} flex numeric />
+              <FieldInput label="Rate (Purchase) *" value={line.rate} onChange={v => updateLine(line.key, { rate: v })} flex numeric />
+              {!line.matchedId && <FieldInput label="MRP *" value={line.mrp} onChange={v => updateLine(line.key, { mrp: v })} flex numeric />}
+            </div>
+
+            {!line.matchedId && (
+              <>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <FieldInput label="MFR" value={line.mfr} onChange={v => updateLine(line.key, { mfr: v })} flex />
+                  <FieldInput label="Batch" value={line.batch} onChange={v => updateLine(line.key, { batch: v })} flex />
+                  <FieldInput label="Rack" value={line.rack} onChange={v => updateLine(line.key, { rack: v })} flex />
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: C.grey, marginBottom: 4 }}>Category</div>
+                    <select value={line.category} onChange={e => updateLine(line.key, { category: e.target.value })} style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', borderRadius: 9, border: `1.5px solid #EEF0F4`, fontSize: 12, background: C.white }}>
+                      {ALL_CATEGORIES.map(c => <option key={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: C.grey, marginBottom: 4 }}>Schedule</div>
+                    <select value={line.schedule} onChange={e => updateLine(line.key, { schedule: e.target.value })} style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', borderRadius: 9, border: `1.5px solid #EEF0F4`, fontSize: 12, background: C.white }}>
+                      {['None', 'H', 'H1', 'X'].map(s => <option key={s}>{s}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: C.grey, marginBottom: 4 }}>Expiry</div>
+                    <input type="date" value={line.expiry} onChange={e => updateLine(line.key, { expiry: e.target.value })} style={{ width: '100%', boxSizing: 'border-box', padding: '9px 10px', borderRadius: 9, border: `1.5px solid #EEF0F4`, fontSize: 12 }} />
+                  </div>
+                  <FieldInput label="Pack" value={line.pack} onChange={v => updateLine(line.key, { pack: v })} flex />
+                  <FieldInput label="HSN" value={line.hsn} onChange={v => updateLine(line.key, { hsn: v })} flex />
+                </div>
+              </>
+            )}
+            {line.matchedId && (line.qty && line.rate) ? (
+              <div style={{ fontSize: 11, color: C.grey, textAlign: 'right' }}>Line Total: <b style={{ color: C.indigo }}>₹{((Number(line.qty) || 0) * (Number(line.rate) || 0)).toFixed(2)}</b></div>
+            ) : null}
+          </div>
+        ))}
+
+        <button onClick={addLine} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '11px', borderRadius: 12, border: `1.5px dashed ${C.blue}55`, background: '#EFF4FE', color: C.blue, fontSize: 12.5, fontWeight: 700, cursor: 'pointer', marginBottom: 16 }}>
+          <Icon name="plus" size={14} color={C.blue} /> இன்னும் ஒரு Product Line சேர்
+        </button>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 4px', fontSize: 15, fontWeight: 800 }}>
+          <span>Total</span><span style={{ color: C.indigo }}>₹{total.toFixed(2)}</span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+          <button onClick={onClose} style={{ flex: 1, padding: '13px', borderRadius: 12, border: `1.5px solid #EEF0F4`, background: C.white, fontSize: 13, fontWeight: 700, cursor: 'pointer', color: C.grey }}>Cancel</button>
+          <button disabled={!canSubmit} onClick={handleSubmit} style={{ flex: 1, padding: '13px', borderRadius: 12, border: 'none', background: !canSubmit ? '#C3C8D6' : C.blue, color: C.white, fontSize: 13, fontWeight: 700, cursor: !canSubmit ? 'default' : 'pointer' }}>
+            {submitting ? 'Save ஆகுது...' : 'Purchase Save பண்ணு'}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -823,7 +1064,10 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
                   <button onClick={() => updateCartQty(item.id, -1)} style={qBtn}>−</button>
                   <span style={{ fontSize: 12, width: 16, textAlign: 'center' }}>{item.saleQty}</span>
                   <button onClick={() => updateCartQty(item.id, 1)} style={qBtn}>+</button>
-                  <span style={{ fontSize: 12.5, fontWeight: 700, width: 50, textAlign: 'right' }}>₹{(item.mrp * item.saleQty).toFixed(0)}</span>
+                  <span style={{ fontSize: 12.5, fontWeight: 700, width: 46, textAlign: 'right' }}>₹{(item.mrp * item.saleQty).toFixed(0)}</span>
+                  <button onClick={() => removeFromCart(item.id)} style={{ width: 22, height: 22, borderRadius: 6, border: 'none', background: '#FDEDEA', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
+                    <Icon name="x" size={11} color={C.coral} />
+                  </button>
                 </div>
               </div>
             ))}
@@ -1067,7 +1311,7 @@ function PrescriptionBillScreen({ stock, onBack, onAddAllToCart }) {
 }
 
 // ============ STOCK — AI Category Grouping + Reorder Selection ============
-function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReorder, updateReorder, suppliers, onAddSupplier, customers, onAddCustomer, onAddProduct, onUpdateStockQty, onImportExcel }) {
+function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReorder, updateReorder, suppliers, onAddSupplier, customers, onAddCustomer, onAddProduct, onUpdateStockQty, onUpdateProduct, onImportExcel }) {
   const [openCategory, setOpenCategory] = useState(null);
   const [showReorderCart, setShowReorderCart] = useState(false);
   const [showAddProduct, setShowAddProduct] = useState(false);
@@ -1174,23 +1418,82 @@ function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReord
       {showAddProduct && <AddProductModal onAdd={(p) => { onAddProduct(p); setShowAddProduct(false); }} onClose={() => setShowAddProduct(false)} />}
       {showExcelUpload && <ExcelUploadModal onClose={() => setShowExcelUpload(false)} onImport={(items) => { onImportExcel(items); setShowExcelUpload(false); }} />}
       {showManagePeople && <ManagePeopleModal suppliers={suppliers} onAddSupplier={onAddSupplier} customers={customers} onAddCustomer={onAddCustomer} onClose={() => setShowManagePeople(false)} />}
-      {editItem && <EditQtyModal item={editItem} onSave={(newQty) => { onUpdateStockQty(editItem.id, newQty); setEditItem(null); }} onClose={() => setEditItem(null)} />}
+      {editItem && <EditProductModal item={editItem} onSave={(fields) => { onUpdateProduct(editItem.id, fields); setEditItem(null); }} onClose={() => setEditItem(null)} />}
     </div>
   );
 }
 
-function EditQtyModal({ item, onSave, onClose }) {
+// Quick qty edit up top (the common daily action), with an expandable
+// section below for editing every other product field.
+function EditProductModal({ item, onSave, onClose }) {
   const [qty, setQty] = useState(item.qty);
+  const [showMore, setShowMore] = useState(false);
+  const [form, setForm] = useState({
+    name: item.name, category: item.category || 'Other', composition: item.composition || '',
+    mfr: item.mfr || '', batch: item.batch || '', hsn: item.hsn || '', pack: item.pack || '',
+    mrp: item.mrp, rate: item.rate, gst: item.gst, expiry: item.expiry || '', schedule: item.schedule || 'None', rack: item.rack || '',
+  });
+  const set = (k, v) => setForm({ ...form, [k]: v });
+  const valid = form.name && form.mrp !== '' && form.rate !== '';
+
+  const handleSave = () => {
+    onSave({
+      qty: Number(qty), name: form.name, category: form.category, composition: form.composition,
+      mfr: form.mfr, batch: form.batch, hsn: form.hsn, pack: form.pack,
+      mrp: Number(form.mrp), rate: Number(form.rate), gst: Number(form.gst),
+      expiry: form.expiry, schedule: form.schedule, rack: form.rack,
+    });
+  };
+
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 24 }}>
-      <div style={{ background: C.white, borderRadius: 20, padding: 24, maxWidth: 320, width: '100%' }}>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 200 }}>
+      <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, maxHeight: '88vh', overflowY: 'auto', padding: 24 }}>
+        <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
         <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{item.name}</div>
         <div style={{ fontSize: 11.5, color: C.grey, marginBottom: 16 }}>Quantity Edit பண்ணுங்க</div>
-        <input type="number" value={qty} onChange={e => setQty(Number(e.target.value))} autoFocus
-          style={{ width: '100%', boxSizing: 'border-box', padding: '13px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 18, fontWeight: 700, textAlign: 'center', marginBottom: 18 }} />
-        <div style={{ display: 'flex', gap: 10 }}>
+        <input type="number" value={qty} onChange={e => setQty(e.target.value)} autoFocus
+          style={{ width: '100%', boxSizing: 'border-box', padding: '13px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 18, fontWeight: 700, textAlign: 'center', marginBottom: 14 }} />
+
+        {!showMore ? (
+          <button onClick={() => setShowMore(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: 'none', border: 'none', color: C.blue, fontSize: 12.5, fontWeight: 700, cursor: 'pointer', padding: '6px 0 18px' }}>
+            <Icon name="edit" size={12} color={C.blue} /> மேலும் Details Edit பண்ணு
+          </button>
+        ) : (
+          <div style={{ marginBottom: 6 }}>
+            <FieldInput label="Product Name *" value={form.name} onChange={v => set('name', v)} />
+            <FieldInput label="Composition" value={form.composition} onChange={v => set('composition', v)} />
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Category</div>
+            <select value={form.category} onChange={e => set('category', e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, marginBottom: 12, background: C.white }}>
+              {ALL_CATEGORIES.map(c => <option key={c}>{c}</option>)}
+            </select>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <FieldInput label="MFR" value={form.mfr} onChange={v => set('mfr', v)} flex />
+              <FieldInput label="Batch" value={form.batch} onChange={v => set('batch', v)} flex />
+              <FieldInput label="Rack" value={form.rack} onChange={v => set('rack', v)} flex />
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <FieldInput label="Pack" value={form.pack} onChange={v => set('pack', v)} flex />
+              <FieldInput label="HSN Code" value={form.hsn} onChange={v => set('hsn', v)} flex />
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <FieldInput label="GST %" value={String(form.gst)} onChange={v => set('gst', v.replace(/[^0-9]/g, ''))} flex numeric />
+              <FieldInput label="Rate (Purchase) *" value={String(form.rate)} onChange={v => set('rate', v)} flex numeric />
+              <FieldInput label="MRP *" value={String(form.mrp)} onChange={v => set('mrp', v)} flex numeric />
+            </div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Expiry Date</div>
+            <input type="date" value={form.expiry} onChange={e => set('expiry', e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, marginBottom: 12 }} />
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Schedule Type</div>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+              {['None', 'H', 'H1', 'X'].map(s => (
+                <button key={s} onClick={() => set('schedule', s)} style={{ flex: 1, padding: '9px', borderRadius: 9, border: `1.5px solid ${form.schedule === s ? C.blue : '#EEF0F4'}`, background: form.schedule === s ? '#EFF4FE' : C.white, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', color: form.schedule === s ? C.blue : C.grey }}>{s}</button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
           <button onClick={onClose} style={{ flex: 1, padding: '12px', borderRadius: 12, border: `1.5px solid #EEF0F4`, background: C.white, fontSize: 13, fontWeight: 700, cursor: 'pointer', color: C.grey }}>Cancel</button>
-          <button onClick={() => onSave(qty)} style={{ flex: 1, padding: '12px', borderRadius: 12, border: 'none', background: C.blue, color: C.white, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Save பண்ணு</button>
+          <button disabled={!valid} onClick={handleSave} style={{ flex: 1, padding: '12px', borderRadius: 12, border: 'none', background: !valid ? '#C3C8D6' : C.blue, color: C.white, fontSize: 13, fontWeight: 700, cursor: !valid ? 'default' : 'pointer' }}>Save பண்ணு</button>
         </div>
       </div>
     </div>
@@ -2496,6 +2799,22 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
                 </div>
                 <span style={{ fontSize: 12, fontWeight: 700, color: includePurchase ? C.orange : C.grey }}>Purchase</span>
               </button>
+            </div>
+          </div>
+        )}
+
+        {mode === 'schedule' && (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 6 }}>தேதி Range (Optional — Purchase Records-க்கு)</div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 10, color: C.grey, marginBottom: 4 }}>From</div>
+                <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 10, color: C.grey, marginBottom: 4 }}>To</div>
+                <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
+              </div>
             </div>
           </div>
         )}
