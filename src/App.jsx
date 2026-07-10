@@ -24,6 +24,7 @@ export default function App() {
   const [scannedSupplier, setScannedSupplier] = useState(null);
   const [scannedPhoto, setScannedPhoto] = useState(null);
   const [addedCount, setAddedCount] = useState(0);
+  const [stockFilter, setStockFilter] = useState(null); // drill-down from Home: 'low' | 'expiring' | null
   const [purchases, setPurchases] = useState([]);
   const [cart, setCart] = useState([]);
   const [rxWarning, setRxWarning] = useState(null);
@@ -268,7 +269,7 @@ export default function App() {
 
   const addToReorder = async (item) => {
     if (reorderList.find(r => r.productId === item.id)) return;
-    const entry = { productId: item.id, name: item.name, currentQty: item.qty, orderQty: 100, supplier: '', reminderDate: '' };
+    const entry = { productId: item.id, name: item.name, currentQty: item.qty, orderQty: item.qty || 1, supplier: '', reminderDate: '' };
     setReorderList(prev => [...prev, entry]);
     const { error } = await supabase.from('reorder_list').insert(reorderToRow(entry));
     if (error) console.error(error);
@@ -410,7 +411,8 @@ export default function App() {
       `}</style>
 
       {screen === 'home' && (
-        <HomeScreen stock={stock} bills={bills} setScreen={setScreen} showCoach={showCoach} setShowCoach={setShowCoach} onSignOut={handleSignOut} companyProfile={companyProfile} />
+        <HomeScreen stock={stock} bills={bills} setScreen={setScreen} showCoach={showCoach} setShowCoach={setShowCoach} onSignOut={handleSignOut} companyProfile={companyProfile}
+          onOpenStock={(filter) => { setStockFilter(filter); setScreen('stock'); }} />
       )}
       {screen === 'profile' && <CompanyProfileScreen profile={companyProfile} onSave={updateCompanyProfile} onBack={() => setScreen('home')} />}
       {screen === 'purchase' && (
@@ -433,7 +435,7 @@ export default function App() {
         <PrescriptionBillScreen stock={stock} onBack={() => setScreen('billing')}
           onAddAllToCart={(items) => { items.forEach(it => addToCart(it)); setScreen('billing'); }} />
       )}
-      {screen === 'stock' && <StockScreen stock={stock} onBack={() => setScreen('home')} reorderList={reorderList} addToReorder={addToReorder} removeFromReorder={removeFromReorder} updateReorder={updateReorder}
+      {screen === 'stock' && <StockScreen stock={stock} bills={bills} initialFilter={stockFilter} onBack={() => { setStockFilter(null); setScreen('home'); }} reorderList={reorderList} addToReorder={addToReorder} removeFromReorder={removeFromReorder} updateReorder={updateReorder}
         suppliers={suppliers} onAddSupplier={addSupplier} customers={customers} onAddCustomer={addCustomer}
         onAddProduct={addProduct} onUpdateStockQty={updateStockQty} onUpdateProduct={updateProduct} onImportExcel={importExcelProducts} />}
       {screen === 'catalogue' && <CatalogueScreen stock={stock} onToggleCatalogue={toggleCatalogue} onUpdateImage={updateProductImage} onBack={() => setScreen('home')} onOpenProduct={(p) => { setCatalogueProduct(p); setScreen('product-detail'); }} />}
@@ -479,9 +481,10 @@ function TopBar({ title, onBack, right }) {
 }
 
 // ============ HOME ============
-function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOut, companyProfile }) {
-  const lowStock = stock.filter(s => s.qty < 100).length;
-  const expiring = stock.filter(s => (new Date(s.expiry) - new Date()) / 86400000 < 150).length;
+function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOut, companyProfile, onOpenStock }) {
+  const soldLast30 = computeSoldLast30Days(bills);
+  const lowStock = stock.filter(s => s.qty < (soldLast30[s.id] || 0)).length;
+  const expiring = stock.filter(s => (new Date(s.expiry) - new Date()) / 86400000 < EXPIRY_WARNING_DAYS).length;
   const todaySales = bills.reduce((s, b) => s + b.total, 0);
 
   return (
@@ -510,9 +513,9 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
       </div>
 
       <div style={{ padding: '0 16px', marginTop: -40, position: 'relative', display: 'flex', gap: 10 }}>
-        <MiniStat label="இன்று Sales" value={`₹${todaySales.toFixed(0)}`} icon="money" accent={C.blue} />
-        <MiniStat label="Low Stock" value={lowStock} icon="alert" accent={C.orange} warn={lowStock > 0} />
-        <MiniStat label="Expiry Soon" value={expiring} icon="alert" accent={C.coral} warn={expiring > 0} />
+        <MiniStat label="இன்று Sales" value={`₹${todaySales.toFixed(0)}`} icon="money" accent={C.blue} onClick={() => setScreen('reports')} />
+        <MiniStat label="Low Stock" value={lowStock} icon="alert" accent={C.orange} warn={lowStock > 0} onClick={() => onOpenStock('low')} />
+        <MiniStat label="Expiry Soon" value={expiring} icon="alert" accent={C.coral} warn={expiring > 0} onClick={() => onOpenStock('expiring')} />
       </div>
 
       {showCoach && (
@@ -532,7 +535,7 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
       </div>
 
       <div style={{ padding: '10px 16px 100px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        <SmallCard icon="box" label="Stock பார்க்க" sub={`${stock.length} Products`} onClick={() => setScreen('stock')} accent={C.green} />
+        <SmallCard icon="box" label="Stock பார்க்க" sub={`${stock.length} Products`} onClick={() => onOpenStock(null)} accent={C.green} />
         <SmallCard icon="trend" label="Reports & Profit" sub={`${bills.length} Bills இன்று`} onClick={() => setScreen('reports')} accent={C.indigo} />
         <SmallCard icon="store" label="Online Catalogue" sub="Social Media Share" onClick={() => setScreen('catalogue')} accent={C.gold} />
         <SmallCard icon="handshake" label="Online Orders" sub="Customer Orders" onClick={() => setScreen('orders')} accent={C.blue} />
@@ -542,19 +545,19 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
         <NavBtn icon="home" label="முகப்பு" active onClick={() => {}} />
         <NavBtn icon="camera" label="Purchase" onClick={() => setScreen('purchase')} />
         <NavBtn icon="bill" label="Billing" onClick={() => setScreen('billing')} />
-        <NavBtn icon="box" label="Stock" onClick={() => setScreen('stock')} />
+        <NavBtn icon="box" label="Stock" onClick={() => onOpenStock(null)} />
       </div>
     </div>
   );
 }
 
-function MiniStat({ label, value, icon, warn, accent }) {
+function MiniStat({ label, value, icon, warn, accent, onClick }) {
   return (
-    <div style={{ flex: 1, background: C.white, borderRadius: 16, padding: '14px 12px', boxShadow: '0 8px 20px rgba(45,20,80,0.10)' }}>
+    <button onClick={onClick} style={{ flex: 1, background: C.white, border: 'none', borderRadius: 16, padding: '14px 12px', boxShadow: '0 8px 20px rgba(45,20,80,0.10)', cursor: 'pointer', textAlign: 'left' }}>
       <Icon name={icon} size={16} color={warn ? C.coral : accent} />
       <div style={{ fontSize: 18, fontWeight: 800, color: warn ? C.coral : C.ink, marginTop: 6, fontFamily: "'Baloo 2', sans-serif" }}>{value}</div>
       <div style={{ fontSize: 10, color: C.grey, marginTop: 1 }}>{label}</div>
-    </div>
+    </button>
   );
 }
 
@@ -1311,19 +1314,53 @@ function PrescriptionBillScreen({ stock, onBack, onAddAllToCart }) {
 }
 
 // ============ STOCK — AI Category Grouping + Reorder Selection ============
-function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReorder, updateReorder, suppliers, onAddSupplier, customers, onAddCustomer, onAddProduct, onUpdateStockQty, onUpdateProduct, onImportExcel }) {
+const EXPIRY_WARNING_DAYS = 90; // 3 months
+
+// Units sold per product across bills from the last 30 days — the basis
+// for a demand-aware low-stock flag instead of one fixed magic number.
+function computeSoldLast30Days(bills) {
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - 30);
+  const cutoffISO = cutoff.toISOString().split('T')[0];
+  const sold = {};
+  bills.forEach(b => {
+    if (b.dateISO && b.dateISO < cutoffISO) return;
+    b.items.forEach(it => { sold[it.id] = (sold[it.id] || 0) + it.saleQty; });
+  });
+  return sold;
+}
+
+function StockScreen({ stock, bills, onBack, initialFilter, reorderList, addToReorder, removeFromReorder, updateReorder, suppliers, onAddSupplier, customers, onAddCustomer, onAddProduct, onUpdateStockQty, onUpdateProduct, onImportExcel }) {
   const [openCategory, setOpenCategory] = useState(null);
   const [showReorderCart, setShowReorderCart] = useState(false);
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [showExcelUpload, setShowExcelUpload] = useState(false);
   const [showManagePeople, setShowManagePeople] = useState(false);
   const [editItem, setEditItem] = useState(null);
+  const [search, setSearch] = useState('');
+  const [quickFilter, setQuickFilter] = useState(initialFilter || null); // 'low' | 'expiring' | null
   const categories = [...new Set(stock.map(s => s.category))];
+  const soldLast30 = computeSoldLast30Days(bills);
+  const isLow = (item) => item.qty < (soldLast30[item.id] || 0);
+  const expiryDays = (item) => Math.round((new Date(item.expiry) - new Date()) / 86400000);
+
+  const searching = search.trim().length > 0;
+  const flatFiltered = searching
+    ? stock.filter(s => s.name.toLowerCase().includes(search.trim().toLowerCase()))
+    : quickFilter === 'low' ? stock.filter(isLow)
+    : quickFilter === 'expiring' ? stock.filter(s => expiryDays(s) < EXPIRY_WARNING_DAYS)
+    : null;
 
   return (
     <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream, paddingBottom: reorderList.length ? 90 : 20 }}>
       <TopBar title="Stock" onBack={onBack} />
       <div style={{ padding: 16 }}>
+
+        <div style={{ position: 'relative', marginBottom: 12 }}>
+          <div style={{ position: 'absolute', left: 14, top: 13 }}><Icon name="search" size={16} color={C.grey} /></div>
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Product பெயர் Search பண்ணுங்க..."
+            style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px 12px 40px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white }} />
+        </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
           <button onClick={() => setShowAddProduct(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '11px', borderRadius: 12, border: 'none', background: C.blue, color: C.white, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
@@ -1337,13 +1374,31 @@ function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReord
           <Icon name="handshake" size={14} color={C.indigo} /> Supplier / Customer சேர்க்க
         </button>
 
-        <div style={{ background: C.lavender, borderRadius: 14, padding: '11px 14px', marginBottom: 14, fontSize: 11.5, color: '#4A4560' }}>
-          🤖 AI Category-வாரியாக பிரிக்கப்பட்டுள்ளது — Category Click பண்ணா Products வரும்
-        </div>
+        {!searching && quickFilter && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: C.lavender, borderRadius: 14, padding: '11px 14px', marginBottom: 14 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: C.indigo }}>{quickFilter === 'low' ? 'Low Stock Products' : 'Expiry Soon Products'} ({flatFiltered.length})</span>
+            <button onClick={() => setQuickFilter(null)} style={{ background: 'none', border: 'none', color: C.indigo, fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>Clear ✕</button>
+          </div>
+        )}
 
-        {categories.map(cat => {
+        {!searching && !quickFilter && (
+          <div style={{ background: C.lavender, borderRadius: 14, padding: '11px 14px', marginBottom: 14, fontSize: 11.5, color: '#4A4560' }}>
+            🤖 AI Category-வாரியாக பிரிக்கப்பட்டுள்ளது — Category Click பண்ணா Products வரும்
+          </div>
+        )}
+
+        {flatFiltered ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            {flatFiltered.length === 0 && <div style={{ textAlign: 'center', color: C.grey, fontSize: 13, padding: '30px 0' }}>Products எதுவும் கிடைக்கவில்லை</div>}
+            {flatFiltered.map(item => (
+              <StockItemRow key={item.id} item={item} low={isLow(item)} days={expiryDays(item)}
+                inReorder={!!reorderList.find(r => r.productId === item.id)}
+                onEdit={() => setEditItem(item)} onToggleReorder={() => reorderList.find(r => r.productId === item.id) ? removeFromReorder(item.id) : addToReorder(item)} />
+            ))}
+          </div>
+        ) : categories.map(cat => {
           const items = stock.filter(s => s.category === cat);
-          const lowCount = items.filter(s => s.qty < 100).length;
+          const lowCount = items.filter(isLow).length;
           const isOpen = openCategory === cat;
           return (
             <div key={cat} style={{ marginBottom: 10 }}>
@@ -1363,42 +1418,11 @@ function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReord
 
               {isOpen && (
                 <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  {items.map(item => {
-                    const days = Math.round((new Date(item.expiry) - new Date()) / 86400000);
-                    const low = item.qty < 100;
-                    const inReorder = reorderList.find(r => r.productId === item.id);
-                    return (
-                      <div key={item.id} style={{ background: C.white, borderRadius: 14, padding: '12px 14px', border: `1.5px solid ${low ? C.coral + '44' : '#EEF0F4'}`, marginLeft: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <div style={{ fontSize: 13, fontWeight: 700 }}>{item.name}</div>
-                            {SCHEDULE_INFO[item.schedule] && (
-                              <span style={{ fontSize: 9, fontWeight: 700, color: SCHEDULE_INFO[item.schedule].color, background: SCHEDULE_INFO[item.schedule].color + '18', padding: '1px 6px', borderRadius: 20 }}>{item.schedule}</span>
-                            )}
-                            <span style={{ fontSize: 9, fontWeight: 700, color: C.gold, background: '#FEF3E0', padding: '1px 6px', borderRadius: 20, display: 'flex', alignItems: 'center', gap: 2 }}>
-                              <Icon name="pin" size={9} color={C.gold} />{item.rack}
-                            </span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: low ? C.coral : C.ink }}>{item.qty} units</div>
-                            <button onClick={() => setEditItem(item)} style={{ width: 24, height: 24, borderRadius: 7, border: 'none', background: '#EFF4FE', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
-                              <Icon name="edit" size={12} color={C.blue} />
-                            </button>
-                          </div>
-                        </div>
-                        <div style={{ fontSize: 10, color: '#A8AFBB', marginTop: 3, fontStyle: 'italic' }}>{item.composition}</div>
-                        <div style={{ fontSize: 10.5, color: days < 150 ? C.coral : C.grey, marginTop: 3 }}>MFR: {item.mfr} · Batch: {item.batch} · Expiry: {item.expiry} {days < 150 && '⚠️'}</div>
-                        {low && (
-                          <button onClick={() => inReorder ? removeFromReorder(item.id) : addToReorder(item)} style={{
-                            marginTop: 8, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px', borderRadius: 10,
-                            border: 'none', background: inReorder ? C.mint : '#FEF3E0', color: inReorder ? C.green : C.orange, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
-                          }}>
-                            {inReorder ? <><Icon name="check" size={13} color={C.green} /> Reorder List-ல் சேர்த்தாச்சு</> : <><Icon name="plus" size={13} color={C.orange} /> Reorder List-ல் சேர்</>}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {items.map(item => (
+                    <StockItemRow key={item.id} item={item} low={isLow(item)} days={expiryDays(item)}
+                      inReorder={!!reorderList.find(r => r.productId === item.id)}
+                      onEdit={() => setEditItem(item)} onToggleReorder={() => reorderList.find(r => r.productId === item.id) ? removeFromReorder(item.id) : addToReorder(item)} />
+                  ))}
                 </div>
               )}
             </div>
@@ -1419,6 +1443,38 @@ function StockScreen({ stock, onBack, reorderList, addToReorder, removeFromReord
       {showExcelUpload && <ExcelUploadModal onClose={() => setShowExcelUpload(false)} onImport={(items) => { onImportExcel(items); setShowExcelUpload(false); }} />}
       {showManagePeople && <ManagePeopleModal suppliers={suppliers} onAddSupplier={onAddSupplier} customers={customers} onAddCustomer={onAddCustomer} onClose={() => setShowManagePeople(false)} />}
       {editItem && <EditProductModal item={editItem} onSave={(fields) => { onUpdateProduct(editItem.id, fields); setEditItem(null); }} onClose={() => setEditItem(null)} />}
+    </div>
+  );
+}
+
+function StockItemRow({ item, low, days, inReorder, onEdit, onToggleReorder }) {
+  return (
+    <div style={{ background: C.white, borderRadius: 14, padding: '12px 14px', border: `1.5px solid ${low ? C.coral + '44' : '#EEF0F4'}`, marginLeft: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>{item.name}</div>
+          {SCHEDULE_INFO[item.schedule] && (
+            <span style={{ fontSize: 9, fontWeight: 700, color: SCHEDULE_INFO[item.schedule].color, background: SCHEDULE_INFO[item.schedule].color + '18', padding: '1px 6px', borderRadius: 20 }}>{item.schedule}</span>
+          )}
+          <span style={{ fontSize: 9, fontWeight: 700, color: C.gold, background: '#FEF3E0', padding: '1px 6px', borderRadius: 20, display: 'flex', alignItems: 'center', gap: 2 }}>
+            <Icon name="pin" size={9} color={C.gold} />{item.rack}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: low ? C.coral : C.ink }}>{item.qty} units</div>
+          <button onClick={onEdit} style={{ width: 24, height: 24, borderRadius: 7, border: 'none', background: '#EFF4FE', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+            <Icon name="edit" size={12} color={C.blue} />
+          </button>
+        </div>
+      </div>
+      <div style={{ fontSize: 10, color: '#A8AFBB', marginTop: 3, fontStyle: 'italic' }}>{item.composition}</div>
+      <div style={{ fontSize: 10.5, color: days < EXPIRY_WARNING_DAYS ? C.coral : C.grey, marginTop: 3 }}>MFR: {item.mfr} · Batch: {item.batch} · Expiry: {item.expiry} {days < EXPIRY_WARNING_DAYS && '⚠️'}</div>
+      <button onClick={onToggleReorder} style={{
+        marginTop: 8, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px', borderRadius: 10,
+        border: 'none', background: inReorder ? C.mint : '#FEF3E0', color: inReorder ? C.green : C.orange, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
+      }}>
+        {inReorder ? <><Icon name="check" size={13} color={C.green} /> Reorder List-ல் சேர்த்தாச்சு</> : <><Icon name="plus" size={13} color={C.orange} /> Reorder List-ல் சேர்</>}
+      </button>
     </div>
   );
 }
@@ -1731,6 +1787,18 @@ function ManagePeopleModal({ suppliers, onAddSupplier, customers, onAddCustomer,
   );
 }
 
+// Opens Google Calendar's "add event" page pre-filled — no OAuth/API key
+// needed, the user just clicks Save on Google's own page for a real
+// notification. Works with any Google account signed in in the browser.
+function buildGoogleCalendarUrl(title, dateISO, details) {
+  const start = dateISO.replace(/-/g, '');
+  const endDate = new Date(dateISO);
+  endDate.setDate(endDate.getDate() + 1);
+  const end = endDate.toISOString().split('T')[0].replace(/-/g, '');
+  const params = new URLSearchParams({ action: 'TEMPLATE', text: title, dates: `${start}/${end}`, details });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
 function ReorderCartModal({ reorderList, updateReorder, removeFromReorder, suppliers, onClose }) {
   const [saved, setSaved] = useState(false);
 
@@ -1768,10 +1836,17 @@ function ReorderCartModal({ reorderList, updateReorder, removeFromReorder, suppl
 
                 <div style={{ fontSize: 10, fontWeight: 700, color: C.grey, marginBottom: 4 }}>Supplier</div>
                 <select value={r.supplier} onChange={e => updateReorder(r.productId, { supplier: e.target.value })}
-                  style={{ width: '100%', boxSizing: 'border-box', padding: '9px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, background: C.white }}>
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '9px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, background: C.white, marginBottom: r.reminderDate ? 10 : 0 }}>
                   <option value="">Select பண்ணுங்க</option>
                   {suppliers.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
                 </select>
+                {r.reminderDate && (
+                  <a href={buildGoogleCalendarUrl(`Reorder: ${r.name}`, r.reminderDate, `${r.name} — ${r.orderQty} units order பண்ணணும்.${r.supplier ? ` Supplier: ${r.supplier}` : ''}`)}
+                    target="_blank" rel="noopener noreferrer"
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px', borderRadius: 10, background: '#EFF4FE', color: C.blue, fontSize: 11, fontWeight: 700, textDecoration: 'none' }}>
+                    <Icon name="calendar" size={12} color={C.blue} /> Google Calendar-ல் Reminder சேர்
+                  </a>
+                )}
               </div>
             ))}
             <button onClick={handleSave} style={{ width: '100%', background: C.orange, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', marginTop: 6 }}>
@@ -2388,17 +2463,36 @@ function ProductDetailScreen({ product, onBack, onPlaceOrder }) {
 
 function ProductShareModal({ product, onClose }) {
   const [copied, setCopied] = useState(false);
-  const shareText = `${product.name} — ₹${product.mrp}\nமணி பார்மசி-ல் இருந்து நேரடியாக Order பண்ணுங்க!\nLink: manipharmacy.app/p/${product.id}`;
+  const [copyError, setCopyError] = useState('');
+  const shareText = `${product.name} — ₹${product.mrp}\nமணி பார்மசி-ல் இருந்து நேரடியாக Order பண்ணுங்க! இந்த Product Photo-வுடன் இந்த Message-ஐ Send பண்ணுங்க.`;
+
+  const handleCopy = async () => {
+    setCopyError('');
+    try {
+      await navigator.clipboard.writeText(shareText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      setCopyError('Copy ஆகவில்லை — கீழே இருக்கிற Text-ஐ கை-யால Select பண்ணி Copy பண்ணுங்க.');
+    }
+  };
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 200 }}>
       <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, padding: 24 }}>
         <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
-        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>WhatsApp-ல் Share பண்ணு</div>
-        <div style={{ background: '#F7F7F9', borderRadius: 12, padding: 14, fontSize: 12.5, color: C.ink, lineHeight: 1.7, marginBottom: 16, whiteSpace: 'pre-line' }}>{shareText}</div>
-        <button onClick={() => { setCopied(true); setTimeout(() => { setCopied(false); onClose(); }, 1200); }} style={{ width: '100%', background: C.green, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
-          {copied ? <><Icon name="check" size={16} color={C.white} /> Copied!</> : <><Icon name="share" size={16} color={C.white} /> WhatsApp-க்கு Share பண்ணு</>}
+        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>Share பண்ணு</div>
+        <div style={{ background: '#F7F7F9', borderRadius: 12, padding: 14, fontSize: 12.5, color: C.ink, lineHeight: 1.7, marginBottom: 8, whiteSpace: 'pre-line', userSelect: 'text' }}>{shareText}</div>
+        {product.image && <div style={{ fontSize: 10.5, color: '#B0B8C4', marginBottom: 16 }}>💡 Product-க்கு Photo இருக்கு — Catalogue Screen-ல் இருந்து அந்த Photo-வையும் தனியா Save பண்ணி WhatsApp-ல் இணைத்து அனுப்பலாம் (Message மட்டும்தான் இங்க இருந்து Share ஆகும்).</div>}
+
+        <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer"
+          style={{ width: '100%', boxSizing: 'border-box', background: C.green, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8, textDecoration: 'none' }}>
+          <Icon name="share" size={16} color={C.white} /> WhatsApp-க்கு Share பண்ணு
+        </a>
+        <button onClick={handleCopy} style={{ width: '100%', background: '#EFF4FE', color: C.blue, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
+          {copied ? <><Icon name="check" size={16} color={C.blue} /> Copied!</> : <><Icon name="share" size={16} color={C.blue} /> Text Copy பண்ணு</>}
         </button>
+        {copyError && <div style={{ fontSize: 11, color: C.coral, textAlign: 'center', marginBottom: 8 }}>{copyError}</div>}
         <button onClick={onClose} style={{ width: '100%', background: 'none', border: 'none', color: C.grey, fontSize: 13, padding: '8px 0', cursor: 'pointer' }}>மூடு</button>
       </div>
     </div>
