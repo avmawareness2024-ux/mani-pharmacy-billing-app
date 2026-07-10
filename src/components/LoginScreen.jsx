@@ -41,6 +41,9 @@ export default function LoginScreen() {
         * { box-sizing: border-box; }
         button, input { font-family: inherit; }
         @keyframes spin { to { transform: rotate(360deg); } }
+        button { transition: transform 0.12s ease, filter 0.12s ease; }
+        button:not(:disabled):hover { filter: brightness(1.06); }
+        button:not(:disabled):active { transform: scale(0.96); }
       `}</style>
 
       <div style={{ width: '100%', maxWidth: 380, background: C.white, borderRadius: 24, padding: '32px 28px', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' }}>

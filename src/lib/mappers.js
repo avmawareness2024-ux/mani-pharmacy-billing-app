@@ -129,3 +129,30 @@ export function companyProfileToRow(p) {
     updated_at: new Date().toISOString(),
   };
 }
+
+export function rowToWriteOff(row) {
+  return {
+    id: row.id,
+    productId: row.product_id,
+    productName: row.product_name,
+    qty: row.qty,
+    reason: row.reason,
+    purchaseDate: row.purchase_date || '',
+    note: row.note || '',
+    purchaseValue: Number(row.purchase_value),
+    salesValueLost: Number(row.sales_value_lost),
+    dateISO: row.created_at ? row.created_at.split('T')[0] : '',
+  };
+}
+export function writeOffToRow(w) {
+  return {
+    product_id: w.productId,
+    product_name: w.productName,
+    qty: w.qty,
+    reason: w.reason,
+    purchase_date: w.purchaseDate || null,
+    note: w.note || null,
+    purchase_value: w.purchaseValue,
+    sales_value_lost: w.salesValueLost,
+  };
+}

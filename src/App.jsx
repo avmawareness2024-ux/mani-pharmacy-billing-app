@@ -5,6 +5,7 @@ import { supabase } from './lib/supabaseClient.js';
 import {
   rowToBill, rowToPurchase, rowToOrder, orderToRow, rowToManualSale, manualSaleToRow, rowToReorder, reorderToRow,
   rowToDoctor, doctorToRow, rowToCustomer, customerToRow, rowToSupplier, supplierToRow, rowToCompanyProfile, companyProfileToRow,
+  rowToWriteOff, writeOffToRow,
 } from './lib/mappers.js';
 import LoginScreen from './components/LoginScreen.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
@@ -45,6 +46,7 @@ export default function App() {
   const [catalogueProduct, setCatalogueProduct] = useState(null);
   const [orders, setOrders] = useState([]);
   const [reorderList, setReorderList] = useState([]);
+  const [writeOffs, setWriteOffs] = useState([]);
 
   // ---- auth ----
   useEffect(() => {
@@ -62,7 +64,7 @@ export default function App() {
     (async () => {
       setDataLoading(true);
       setDataError('');
-      const [stockRes, billsRes, purchasesRes, expensesRes, manualSalesRes, ordersRes, reorderRes, doctorsRes, customersRes, suppliersRes, profileRes] = await Promise.all([
+      const [stockRes, billsRes, purchasesRes, expensesRes, manualSalesRes, ordersRes, reorderRes, doctorsRes, customersRes, suppliersRes, profileRes, writeOffsRes] = await Promise.all([
         supabase.from('stock').select('*').order('id'),
         supabase.from('bills').select('*').order('created_at', { ascending: false }),
         supabase.from('purchases').select('*').order('created_at', { ascending: false }),
@@ -74,9 +76,10 @@ export default function App() {
         supabase.from('customers').select('*').order('id'),
         supabase.from('suppliers').select('*').order('id'),
         supabase.from('company_profile').select('*').eq('id', 1).maybeSingle(),
+        supabase.from('write_offs').select('*').order('created_at', { ascending: false }),
       ]);
       if (cancelled) return;
-      const firstError = [stockRes, billsRes, purchasesRes, expensesRes, manualSalesRes, ordersRes, reorderRes, doctorsRes, customersRes, suppliersRes, profileRes].find(r => r.error);
+      const firstError = [stockRes, billsRes, purchasesRes, expensesRes, manualSalesRes, ordersRes, reorderRes, doctorsRes, customersRes, suppliersRes, profileRes, writeOffsRes].find(r => r.error);
       if (firstError) {
         console.error(firstError.error);
         setDataError(firstError.error.message);
@@ -97,6 +100,7 @@ export default function App() {
       setCustomers((customersRes.data || []).map(rowToCustomer));
       setSuppliers((suppliersRes.data || []).map(rowToSupplier));
       if (profileRes.data) setCompanyProfile(rowToCompanyProfile(profileRes.data));
+      setWriteOffs((writeOffsRes.data || []).map(rowToWriteOff));
       setDataLoading(false);
     })();
     return () => { cancelled = true; };
@@ -343,6 +347,25 @@ export default function App() {
     if (error) { console.error(error); alert('Product Update ஆகவில்லை: ' + error.message); }
   };
 
+  // Expired/Damaged/Sample stock — deducts real inventory and records
+  // the purchase-cost and lost-sales-value of the write-off for later
+  // monthly loss reporting.
+  const submitWriteOff = async (product, qty, reason, purchaseDate, note) => {
+    const newQty = Math.max(0, product.qty - qty);
+    setStock(prev => prev.map(s => s.id === product.id ? { ...s, qty: newQty } : s));
+    const { error: stockErr } = await supabase.from('stock').update({ qty: newQty }).eq('id', product.id);
+    if (stockErr) { console.error(stockErr); alert('Stock Update ஆகவில்லை: ' + stockErr.message); return; }
+
+    const entry = {
+      productId: product.id, productName: product.name, qty, reason,
+      purchaseDate: purchaseDate || '', note,
+      purchaseValue: qty * product.rate, salesValueLost: qty * product.mrp,
+    };
+    const { data, error } = await supabase.from('write_offs').insert(writeOffToRow(entry)).select().single();
+    if (error) { console.error(error); alert('Write-off Save ஆகவில்லை: ' + error.message); return; }
+    setWriteOffs(prev => [rowToWriteOff(data), ...prev]);
+  };
+
   const updateProductImage = async (id, imageDataUrl) => {
     setStock(prev => prev.map(s => s.id === id ? { ...s, image: imageDataUrl } : s));
     const { error } = await supabase.from('stock').update({ image: imageDataUrl }).eq('id', id);
@@ -407,7 +430,12 @@ export default function App() {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Baloo+2:wght@600;700;800&display=swap');
         * { box-sizing: border-box; }
-        button { font-family: inherit; }
+        button { font-family: inherit; transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease; }
+        button:not(:disabled):hover { filter: brightness(1.06); }
+        button:not(:disabled):active { transform: scale(0.96); }
+        a { transition: filter 0.12s ease, transform 0.12s ease; }
+        a:hover { filter: brightness(1.06); }
+        a:active { transform: scale(0.97); }
       `}</style>
 
       {screen === 'home' && (
@@ -437,7 +465,9 @@ export default function App() {
       )}
       {screen === 'stock' && <StockScreen stock={stock} bills={bills} initialFilter={stockFilter} onBack={() => { setStockFilter(null); setScreen('home'); }} reorderList={reorderList} addToReorder={addToReorder} removeFromReorder={removeFromReorder} updateReorder={updateReorder}
         suppliers={suppliers} onAddSupplier={addSupplier} customers={customers} onAddCustomer={addCustomer}
-        onAddProduct={addProduct} onUpdateStockQty={updateStockQty} onUpdateProduct={updateProduct} onImportExcel={importExcelProducts} />}
+        onAddProduct={addProduct} onUpdateStockQty={updateStockQty} onUpdateProduct={updateProduct} onImportExcel={importExcelProducts}
+        onSubmitWriteOff={submitWriteOff} onOpenWriteOffs={() => setScreen('writeoffs')} />}
+      {screen === 'writeoffs' && <WriteOffListScreen writeOffs={writeOffs} onBack={() => setScreen('stock')} />}
       {screen === 'catalogue' && <CatalogueScreen stock={stock} onToggleCatalogue={toggleCatalogue} onUpdateImage={updateProductImage} onBack={() => setScreen('home')} onOpenProduct={(p) => { setCatalogueProduct(p); setScreen('product-detail'); }} />}
       {screen === 'product-detail' && catalogueProduct && (
         <ProductDetailScreen product={catalogueProduct} onBack={() => setScreen('catalogue')} onPlaceOrder={placeOrder} />
@@ -1330,12 +1360,13 @@ function computeSoldLast30Days(bills) {
   return sold;
 }
 
-function StockScreen({ stock, bills, onBack, initialFilter, reorderList, addToReorder, removeFromReorder, updateReorder, suppliers, onAddSupplier, customers, onAddCustomer, onAddProduct, onUpdateStockQty, onUpdateProduct, onImportExcel }) {
+function StockScreen({ stock, bills, onBack, initialFilter, reorderList, addToReorder, removeFromReorder, updateReorder, suppliers, onAddSupplier, customers, onAddCustomer, onAddProduct, onUpdateStockQty, onUpdateProduct, onImportExcel, onSubmitWriteOff, onOpenWriteOffs }) {
   const [openCategory, setOpenCategory] = useState(null);
   const [showReorderCart, setShowReorderCart] = useState(false);
   const [showAddProduct, setShowAddProduct] = useState(false);
   const [showExcelUpload, setShowExcelUpload] = useState(false);
   const [showManagePeople, setShowManagePeople] = useState(false);
+  const [showWriteOff, setShowWriteOff] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [search, setSearch] = useState('');
   const [quickFilter, setQuickFilter] = useState(initialFilter || null); // 'low' | 'expiring' | null
@@ -1370,9 +1401,17 @@ function StockScreen({ stock, bills, onBack, initialFilter, reorderList, addToRe
             <Icon name="upload" size={14} color={C.green} /> Excel Upload
           </button>
         </div>
-        <button onClick={() => setShowManagePeople(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '11px', borderRadius: 12, border: `1.5px solid ${C.indigo}33`, background: C.lavender, color: C.indigo, fontSize: 12, fontWeight: 700, cursor: 'pointer', marginBottom: 14 }}>
+        <button onClick={() => setShowManagePeople(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '11px', borderRadius: 12, border: `1.5px solid ${C.indigo}33`, background: C.lavender, color: C.indigo, fontSize: 12, fontWeight: 700, cursor: 'pointer', marginBottom: 10 }}>
           <Icon name="handshake" size={14} color={C.indigo} /> Supplier / Customer சேர்க்க
         </button>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 14 }}>
+          <button onClick={() => setShowWriteOff(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '11px', borderRadius: 12, border: `1.5px solid ${C.coral}44`, background: '#FDEDEA', color: C.coral, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+            <Icon name="trash" size={14} color={C.coral} /> Expired/Damage/Sample
+          </button>
+          <button onClick={onOpenWriteOffs} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, padding: '11px', borderRadius: 12, border: `1.5px solid #EEF0F4`, background: C.white, color: C.grey, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+            <Icon name="grid" size={14} color={C.grey} /> Write-off List
+          </button>
+        </div>
 
         {!searching && quickFilter && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: C.lavender, borderRadius: 14, padding: '11px 14px', marginBottom: 14 }}>
@@ -1443,6 +1482,7 @@ function StockScreen({ stock, bills, onBack, initialFilter, reorderList, addToRe
       {showExcelUpload && <ExcelUploadModal onClose={() => setShowExcelUpload(false)} onImport={(items) => { onImportExcel(items); setShowExcelUpload(false); }} />}
       {showManagePeople && <ManagePeopleModal suppliers={suppliers} onAddSupplier={onAddSupplier} customers={customers} onAddCustomer={onAddCustomer} onClose={() => setShowManagePeople(false)} />}
       {editItem && <EditProductModal item={editItem} onSave={(fields) => { onUpdateProduct(editItem.id, fields); setEditItem(null); }} onClose={() => setEditItem(null)} />}
+      {showWriteOff && <WriteOffModal stock={stock} onSubmit={async (product, qty, reason, purchaseDate, note) => { await onSubmitWriteOff(product, qty, reason, purchaseDate, note); setShowWriteOff(false); }} onClose={() => setShowWriteOff(false)} />}
     </div>
   );
 }
@@ -1475,6 +1515,153 @@ function StockItemRow({ item, low, days, inReorder, onEdit, onToggleReorder }) {
       }}>
         {inReorder ? <><Icon name="check" size={13} color={C.green} /> Reorder List-ல் சேர்த்தாச்சு</> : <><Icon name="plus" size={13} color={C.orange} /> Reorder List-ல் சேர்</>}
       </button>
+    </div>
+  );
+}
+
+const WRITE_OFF_REASONS = ['Expired', 'Damaged', 'Sample Given', 'Other'];
+
+// Records expired/damaged/sample-given stock as a real deduction from
+// inventory, with a purchase-cost + lost-sales-value snapshot for the
+// Write-off List's monthly loss report.
+function WriteOffModal({ stock, onSubmit, onClose }) {
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState(null);
+  const [qty, setQty] = useState('');
+  const [reason, setReason] = useState('Expired');
+  const [purchaseDate, setPurchaseDate] = useState('');
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const suggestions = search.trim() && !selected ? stock.filter(s => s.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 8) : [];
+  const pickProduct = (p) => { setSelected(p); setSearch(p.name); };
+  const qtyNum = Number(qty);
+  const canSubmit = selected && qtyNum > 0 && qtyNum <= selected.qty && !submitting;
+
+  const handleSubmit = async () => {
+    setSubmitting(true);
+    await onSubmit(selected, qtyNum, reason, purchaseDate, note);
+    setSubmitting(false);
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 200 }}>
+      <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', padding: 20 }}>
+        <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
+        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 4 }}>Expired / Damaged / Sample Stock</div>
+        <div style={{ fontSize: 12, color: C.grey, marginBottom: 16 }}>இதை Select பண்ணா Stock-ல் இருந்து Quantity கழிச்சு, Loss ஆக Record ஆகும்</div>
+
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Product *</div>
+        <input value={search} onChange={e => { setSearch(e.target.value); setSelected(null); }} placeholder="Product பெயர் Type பண்ணுங்க..."
+          style={{ width: '100%', boxSizing: 'border-box', padding: '11px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 13, marginBottom: 8 }} />
+        {suggestions.length > 0 && (
+          <div style={{ background: '#F7F7F9', borderRadius: 12, marginBottom: 12, overflow: 'hidden' }}>
+            {suggestions.map(s => (
+              <button key={s.id} onClick={() => pickProduct(s)} style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '10px 14px', border: 'none', background: 'none', cursor: 'pointer', textAlign: 'left', borderBottom: '1px solid #EEF0F4' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>{s.name}</span>
+                <span style={{ fontSize: 11, color: C.grey }}>Stock: {s.qty}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {selected && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: C.mint, borderRadius: 12, padding: '10px 14px', marginBottom: 12 }}>
+            <Icon name="check" size={14} color={C.green} />
+            <span style={{ fontSize: 12, fontWeight: 700, color: C.green, flex: 1 }}>{selected.name} — தற்போதைய Stock: {selected.qty}</span>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <FieldInput label="Quantity *" value={qty} onChange={v => setQty(v.replace(/[^0-9]/g, ''))} flex numeric />
+          <div style={{ flex: 1, marginBottom: 12 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Purchase Date (Optional)</div>
+            <input type="date" value={purchaseDate} onChange={e => setPurchaseDate(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
+          </div>
+        </div>
+        {selected && qtyNum > selected.qty && <div style={{ fontSize: 11, color: C.coral, marginTop: -8, marginBottom: 12 }}>Stock-ல் இருக்குறதை விட Quantity அதிகமா இருக்கு</div>}
+
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Reason</div>
+        <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+          {WRITE_OFF_REASONS.map(r => (
+            <button key={r} onClick={() => setReason(r)} style={{ padding: '8px 12px', borderRadius: 20, border: `1.5px solid ${reason === r ? C.coral : '#EEF0F4'}`, background: reason === r ? '#FDEDEA' : C.white, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', color: reason === r ? C.coral : C.grey }}>{r}</button>
+          ))}
+        </div>
+
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>குறிப்பு (Note) — எத்தனை நாள் Move ஆகாம இருந்தது, ஏன் Waste ஆனது</div>
+        <textarea value={note} onChange={e => setNote(e.target.value)} rows={3} placeholder="உதா: 45 நாளா Sale ஆகாம Rack-ல் இருந்தது, Expiry ஆகிடுச்சு"
+          style={{ width: '100%', boxSizing: 'border-box', padding: '11px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 13, marginBottom: 18, fontFamily: 'inherit', resize: 'vertical' }} />
+
+        {selected && qtyNum > 0 && qtyNum <= selected.qty && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: C.grey, marginBottom: 14, padding: '0 2px' }}>
+            <span>Purchase Value Loss: <b style={{ color: C.coral }}>₹{(qtyNum * selected.rate).toFixed(2)}</b></span>
+            <span>Sales Value Loss: <b style={{ color: C.coral }}>₹{(qtyNum * selected.mrp).toFixed(2)}</b></span>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button onClick={onClose} style={{ flex: 1, padding: '13px', borderRadius: 12, border: `1.5px solid #EEF0F4`, background: C.white, fontSize: 13, fontWeight: 700, cursor: 'pointer', color: C.grey }}>Cancel</button>
+          <button disabled={!canSubmit} onClick={handleSubmit} style={{ flex: 1, padding: '13px', borderRadius: 12, border: 'none', background: !canSubmit ? '#C3C8D6' : C.coral, color: C.white, fontSize: 13, fontWeight: 700, cursor: !canSubmit ? 'default' : 'pointer' }}>
+            {submitting ? 'Save ஆகுது...' : 'Write-off பண்ணு'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WriteOffListScreen({ writeOffs, onBack }) {
+  const now = new Date();
+  const thisMonth = writeOffs.filter(w => {
+    if (!w.dateISO) return false;
+    const d = new Date(w.dateISO);
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  });
+  const monthPurchaseLoss = thisMonth.reduce((s, w) => s + w.purchaseValue, 0);
+  const monthSalesLoss = thisMonth.reduce((s, w) => s + w.salesValueLost, 0);
+  const reasonIcon = { Expired: 'alert', Damaged: 'trash', 'Sample Given': 'gallery', Other: 'grid' };
+
+  return (
+    <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream }}>
+      <TopBar title="Write-off List" onBack={onBack} />
+      <div style={{ padding: 16 }}>
+        <div style={{ background: `linear-gradient(135deg, ${C.indigo}, ${C.indigoDeep})`, borderRadius: 20, padding: 18, marginBottom: 16 }}>
+          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.8)', fontWeight: 600, marginBottom: 10 }}>இந்த மாதம் நஷ்டம் (This Month's Loss)</div>
+          <div style={{ display: 'flex', gap: 16 }}>
+            <div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: C.white, fontFamily: "'Baloo 2', sans-serif" }}>₹{monthPurchaseLoss.toFixed(0)}</div>
+              <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.65)' }}>Purchase Value</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: C.gold, fontFamily: "'Baloo 2', sans-serif" }}>₹{monthSalesLoss.toFixed(0)}</div>
+              <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.65)' }}>Sales Value Lost</div>
+            </div>
+          </div>
+          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', marginTop: 8 }}>{thisMonth.length} Write-off Entries இந்த மாதம்</div>
+        </div>
+
+        {writeOffs.length === 0 && <div style={{ textAlign: 'center', color: C.grey, fontSize: 13, padding: '40px 0' }}>இன்னும் Write-off Entries இல்லை</div>}
+        {writeOffs.map(w => (
+          <div key={w.id} style={{ background: C.white, borderRadius: 14, padding: '13px 16px', marginBottom: 10, border: '1.5px solid #EEF0F4' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ width: 30, height: 30, borderRadius: 9, background: '#FDEDEA', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Icon name={reasonIcon[w.reason] || 'grid'} size={14} color={C.coral} />
+                </div>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{w.productName}</div>
+                  <div style={{ fontSize: 10.5, color: C.grey }}>{w.reason} · {w.qty} units · {w.dateISO}</div>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: C.coral }}>-₹{w.purchaseValue.toFixed(0)}</div>
+                <div style={{ fontSize: 9.5, color: C.grey }}>Sales: ₹{w.salesValueLost.toFixed(0)}</div>
+              </div>
+            </div>
+            {w.purchaseDate && <div style={{ fontSize: 10.5, color: C.grey, marginTop: 6 }}>வாங்கிய தேதி: {w.purchaseDate}</div>}
+            {w.note && <div style={{ fontSize: 11, color: '#4A4560', marginTop: 6, fontStyle: 'italic', background: '#F7F7F9', borderRadius: 8, padding: '6px 10px' }}>{w.note}</div>}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -2266,23 +2453,59 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
           <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 17, fontWeight: 700 }}>Bill Ready! ₹{bill.total.toFixed(2)}</div>
         </div>
 
-        <div id="receipt-printable-area" style={{ background: C.white, borderRadius: 4, padding: '20px 18px', fontFamily: 'monospace', fontSize: 12, maxWidth: 280, margin: '0 auto 20px' }}>
-          <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13 }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
-          <div style={{ textAlign: 'center', fontSize: 9.5, color: '#888' }}>{companyProfile?.tagline || 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'}</div>
-          <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
-          <div>Bill: {bill.id} · {bill.date}</div>
-          {bill.customerName && <div>Customer: {bill.customerName}{bill.customerAge ? ` (${bill.customerAge} yrs)` : ''}</div>}
-          <div>{bill.doctor}</div>
-          <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
-          {bill.items.map((it, i) => (
-            <div key={i} style={{ display: 'flex', justifyContent: 'space-between' }}><span>{it.name} x{it.saleQty}{it.schedule && it.schedule !== 'None' ? ` [${it.schedule}]` : ''}</span><span>₹{(it.mrp * it.saleQty).toFixed(0)}</span></div>
-          ))}
-          <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>CGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>SGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
-          <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}><span>TOTAL</span><span>₹{bill.total.toFixed(2)}</span></div>
-        </div>
+        {paperSize === 'thermal' ? (
+          <div id="receipt-printable-area" style={{ background: C.white, borderRadius: 4, padding: '20px 18px', fontFamily: 'monospace', fontSize: 12, maxWidth: 280, margin: '0 auto 20px' }}>
+            <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13 }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
+            <div style={{ textAlign: 'center', fontSize: 9.5, color: '#888' }}>{companyProfile?.tagline || 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'}</div>
+            <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
+            <div>Bill: {bill.id} · {bill.date}</div>
+            {bill.customerName && <div>Customer: {bill.customerName}{bill.customerAge ? ` (${bill.customerAge} yrs)` : ''}</div>}
+            <div>{bill.doctor}</div>
+            <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
+            {bill.items.map((it, i) => (
+              <div key={i} style={{ display: 'flex', justifyContent: 'space-between' }}><span>{it.name} x{it.saleQty}{it.schedule && it.schedule !== 'None' ? ` [${it.schedule}]` : ''}</span><span>₹{(it.mrp * it.saleQty).toFixed(0)}</span></div>
+            ))}
+            <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>CGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>SGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
+            <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}><span>TOTAL</span><span>₹{bill.total.toFixed(2)}</span></div>
+          </div>
+        ) : (
+          <div id="receipt-printable-area" style={{ background: C.white, borderRadius: 8, padding: paperSize === 'half' ? '18px 20px' : '24px 28px', margin: '0 auto 20px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)', fontFamily: "'Poppins', sans-serif" }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${C.indigo}`, paddingBottom: 10, marginBottom: 14 }}>
+              <div>
+                <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: paperSize === 'half' ? 15 : 18, fontWeight: 700, color: C.indigo }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
+                <div style={{ fontSize: 10, color: C.grey }}>{companyProfile?.address || ''}{companyProfile?.gstin ? ` · GST: ${companyProfile.gstin}` : ''}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink }}>Bill: {bill.id}</div>
+                <div style={{ fontSize: 10, color: C.grey }}>{bill.date} · {bill.time}</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: C.grey, marginBottom: 12 }}>
+              <span>Customer: <b style={{ color: C.ink }}>{bill.customerName || 'Walk-in'}{bill.customerAge ? ` (${bill.customerAge}y)` : ''}</b></span>
+              <span>{bill.doctor}</span>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, marginBottom: 12 }}>
+              <thead><tr style={{ background: C.lavender }}>{['Item', 'Qty', 'MRP', 'Amount'].map(h => <th key={h} style={{ padding: '6px 8px', textAlign: h === 'Item' ? 'left' : 'right', fontWeight: 700, color: C.indigo }}>{h}</th>)}</tr></thead>
+              <tbody>{bill.items.map((it, i) => (
+                <tr key={i} style={{ borderBottom: '1px solid #EEF0F4' }}>
+                  <td style={{ padding: '6px 8px' }}>{it.name}{it.schedule && it.schedule !== 'None' ? ` [${it.schedule}]` : ''}</td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right' }}>{it.saleQty}</td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right' }}>₹{it.mrp}</td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>₹{(it.mrp * it.saleQty).toFixed(2)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end', fontSize: 11.5 }}>
+              <div style={{ display: 'flex', gap: 20, color: C.grey }}><span>CGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
+              <div style={{ display: 'flex', gap: 20, color: C.grey }}><span>SGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
+              <div style={{ display: 'flex', gap: 20, fontWeight: 800, fontSize: 14, color: C.indigo, marginTop: 4 }}><span>TOTAL</span><span>₹{bill.total.toFixed(2)}</span></div>
+            </div>
+            <div style={{ marginTop: 16, fontSize: 9.5, color: C.grey, textAlign: 'center' }}>{companyProfile?.tagline || 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'}</div>
+          </div>
+        )}
 
         <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 8, paddingLeft: 4 }}>① Paper / Print Size</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 18 }}>
