@@ -10,6 +10,7 @@ import {
 import LoginScreen from './components/LoginScreen.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
 import { buildReceiptEscPos, buildPlainTextEscPos, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
+import { lookupComposition } from './lib/ai.js';
 
 // ============ ROOT APP — auth gate + Supabase-backed data ============
 export default function App() {
@@ -473,7 +474,7 @@ export default function App() {
         <ProductDetailScreen product={catalogueProduct} onBack={() => setScreen('catalogue')} onPlaceOrder={placeOrder} />
       )}
       {screen === 'orders' && <OrdersScreen orders={orders} onMarkFulfilled={markOrderFulfilled} onBack={() => setScreen('home')} />}
-      {screen === 'reports' && <ReportsScreen bills={bills} stock={stock} expenses={expenses} onAddExpense={addExpense} onRemoveExpense={removeExpense} manualSales={manualSales} addManualSale={addManualSale} removeManualSale={removeManualSale} onBack={() => setScreen('home')} onOpenA4={() => setShowA4Print(true)} deleteBill={deleteBill} updateBillItemQty={updateBillItemQty} purchases={purchases} />}
+      {screen === 'reports' && <ReportsScreen bills={bills} stock={stock} expenses={expenses} onAddExpense={addExpense} onRemoveExpense={removeExpense} manualSales={manualSales} addManualSale={addManualSale} removeManualSale={removeManualSale} onBack={() => setScreen('home')} onOpenA4={() => setShowA4Print(true)} deleteBill={deleteBill} updateBillItemQty={updateBillItemQty} purchases={purchases} companyProfile={companyProfile} />}
 
       {showPrintPreview && lastBill && (
         <PrintPreviewModal bill={lastBill} printMode={printMode} setPrintMode={setPrintMode} onClose={() => { setShowPrintPreview(false); setScreen('home'); }} companyProfile={companyProfile} />
@@ -634,6 +635,44 @@ function FieldInput({ label, value, onChange, placeholder, flex, numeric }) {
       <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>{label}</div>
       <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} inputMode={numeric ? 'decimal' : 'text'}
         style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
+    </div>
+  );
+}
+
+// Composition field with an "AI-ல் தேடு" button — calls the lookup-composition
+// Supabase Edge Function, which needs an ANTHROPIC_API_KEY project secret set
+// by the pharmacy owner (no key of ours is shipped client-side).
+function CompositionField({ value, onChange, productName, flex, placeholder }) {
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  const handleLookup = async () => {
+    if (!productName || !productName.trim()) { setErr('முதலில் Product Name Type பண்ணுங்க'); return; }
+    setErr('');
+    setLoading(true);
+    try {
+      const comp = await lookupComposition(productName.trim());
+      if (comp) onChange(comp);
+      else setErr('AI-ல் Composition கிடைக்கல் — நேரடியா Type பண்ணுங்க');
+    } catch (e) {
+      setErr(e.message || 'AI Lookup தோல்வி — நேரடியா Type பண்ணுங்க');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ flex: flex ? 1 : undefined, marginBottom: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: C.grey }}>Composition</div>
+        <button type="button" onClick={handleLookup} disabled={loading}
+          style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', color: C.blue, fontSize: 10.5, fontWeight: 700, cursor: loading ? 'default' : 'pointer', padding: 0 }}>
+          <Icon name="sparkle" size={11} color={C.blue} /> {loading ? 'தேடுது...' : 'AI-ல் தேடு'}
+        </button>
+      </div>
+      <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder || 'உதா: Paracetamol (650mg)'}
+        style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
+      {err && <div style={{ fontSize: 10, color: C.coral, marginTop: 4 }}>{err}</div>}
     </div>
   );
 }
@@ -911,6 +950,7 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose }) {
 
             {!line.matchedId && (
               <>
+                <CompositionField value={line.composition} onChange={v => updateLine(line.key, { composition: v })} productName={line.name} />
                 <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                   <FieldInput label="MFR" value={line.mfr} onChange={v => updateLine(line.key, { mfr: v })} flex />
                   <FieldInput label="Batch" value={line.batch} onChange={v => updateLine(line.key, { batch: v })} flex />
@@ -1704,7 +1744,7 @@ function EditProductModal({ item, onSave, onClose }) {
         ) : (
           <div style={{ marginBottom: 6 }}>
             <FieldInput label="Product Name *" value={form.name} onChange={v => set('name', v)} />
-            <FieldInput label="Composition" value={form.composition} onChange={v => set('composition', v)} />
+            <CompositionField value={form.composition} onChange={v => set('composition', v)} productName={form.name} />
             <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Category</div>
             <select value={form.category} onChange={e => set('category', e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, marginBottom: 12, background: C.white }}>
               {ALL_CATEGORIES.map(c => <option key={c}>{c}</option>)}
@@ -1755,7 +1795,7 @@ function AddProductModal({ onAdd, onClose }) {
         <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>புதிய Product சேர்</div>
 
         <FieldInput label="Product Name *" value={form.name} onChange={v => set('name', v)} placeholder="உதா: Dolo 650" />
-        <FieldInput label="Composition" value={form.composition} onChange={v => set('composition', v)} placeholder="உதா: Paracetamol (650mg)" />
+        <CompositionField value={form.composition} onChange={v => set('composition', v)} productName={form.name} placeholder="உதா: Paracetamol (650mg)" />
 
         <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Category</div>
         <select value={form.category} onChange={e => set('category', e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, marginBottom: 12, background: C.white }}>
@@ -2036,6 +2076,51 @@ function ReorderCartModal({ reorderList, updateReorder, removeFromReorder, suppl
                 )}
               </div>
             ))}
+
+            {(() => {
+              const supplierGroups = reorderList.reduce((acc, r) => {
+                if (!r.supplier) return acc;
+                (acc[r.supplier] = acc[r.supplier] || []).push(r);
+                return acc;
+              }, {});
+              const supplierNames = Object.keys(supplierGroups);
+              if (supplierNames.length === 0) return null;
+              return (
+                <>
+                  <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 14.5, fontWeight: 700, color: C.ink, margin: '20px 0 10px' }}>Supplier-வாரியாக Order Summary</div>
+                  <div style={{ fontSize: 11, color: C.grey, marginBottom: 12 }}>ஒரு Supplier-க்கு ஒரே Call-ல் எல்லா Products-ஐயும் Order பண்ண, ஒரே Reminder Button பயன்படுத்துங்க</div>
+                  {supplierNames.map(supplierName => {
+                    const items = supplierGroups[supplierName];
+                    const datedItems = items.filter(it => it.reminderDate);
+                    const earliestDate = datedItems.length > 0 ? datedItems.map(it => it.reminderDate).sort()[0] : '';
+                    const detailsText = items.map(it => `${it.name} — ${it.orderQty} units`).join('\n');
+                    return (
+                      <div key={supplierName} style={{ background: C.lavender, borderRadius: 14, padding: 14, marginBottom: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                          <Icon name="truck" size={14} color={C.indigo} />
+                          <div style={{ fontSize: 13, fontWeight: 700, color: C.indigo }}>{supplierName}</div>
+                        </div>
+                        {items.map(it => (
+                          <div key={it.productId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: C.ink, padding: '3px 0' }}>
+                            <span>{it.name}</span><span style={{ fontWeight: 700 }}>{it.orderQty} units</span>
+                          </div>
+                        ))}
+                        {earliestDate ? (
+                          <a href={buildGoogleCalendarUrl(`Reorder: ${supplierName}`, earliestDate, `${supplierName} இடம் இருந்து இந்த Products Order பண்ணணும்:\n${detailsText}`)}
+                            target="_blank" rel="noopener noreferrer"
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '10px', borderRadius: 10, background: C.blue, color: C.white, fontSize: 11.5, fontWeight: 700, textDecoration: 'none', marginTop: 10 }}>
+                            <Icon name="calendar" size={13} color={C.white} /> {supplierName}-க்கு ஒரே Reminder சேர் ({items.length} Products)
+                          </a>
+                        ) : (
+                          <div style={{ fontSize: 10.5, color: C.grey, marginTop: 8, textAlign: 'center' }}>மேலே இந்த Supplier-ன் ஒரு Product-க்காவது Reminder Date Set பண்ணுங்க</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              );
+            })()}
+
             <button onClick={handleSave} style={{ width: '100%', background: C.orange, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', marginTop: 6 }}>
               Order Plan Save + Reminder Set
             </button>
@@ -2052,7 +2137,7 @@ function ReorderCartModal({ reorderList, updateReorder, removeFromReorder, suppl
 }
 
 // ============ REPORTS + PROFIT/LOSS DASHBOARD (with expenses) ============
-function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, manualSales, addManualSale, removeManualSale, onBack, onOpenA4, deleteBill, updateBillItemQty, purchases }) {
+function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, manualSales, addManualSale, removeManualSale, onBack, onOpenA4, deleteBill, updateBillItemQty, purchases, companyProfile }) {
   const [editBillTarget, setEditBillTarget] = useState(null);
   const [showExpenseForm, setShowExpenseForm] = useState(false);
   const [showShare, setShowShare] = useState(false);
@@ -2225,7 +2310,7 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
       </div>
 
       {editBillTarget && (
-        <EditBillModal bill={bills.find(b => b.id === editBillTarget)} updateBillItemQty={updateBillItemQty} onClose={() => setEditBillTarget(null)} />
+        <EditBillModal bill={bills.find(b => b.id === editBillTarget)} updateBillItemQty={updateBillItemQty} onClose={() => setEditBillTarget(null)} companyProfile={companyProfile} />
       )}
       {showExpenseForm && <ExpenseFormModal onAdd={addExpense} onClose={() => setShowExpenseForm(false)} />}
       {showSalesForm && <SalesEntryModal onAdd={(e) => { addManualSale(e); setShowSalesForm(false); }} onClose={() => setShowSalesForm(false)} />}
@@ -2237,7 +2322,9 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
 // ============ EDIT PRINTED BILL — Modify Quantities ============
 // `bill` is looked up live from the parent's `bills` array each render (by id),
 // so quantity changes reflect immediately instead of showing a stale snapshot.
-function EditBillModal({ bill, updateBillItemQty, onClose }) {
+function EditBillModal({ bill, updateBillItemQty, onClose, companyProfile }) {
+  const [showPrint, setShowPrint] = useState(false);
+  const [printMode, setPrintMode] = useState('bluetooth');
   if (!bill) return null;
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 200 }}>
@@ -2264,8 +2351,16 @@ function EditBillModal({ bill, updateBillItemQty, onClose }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '14px 0 4px', fontSize: 15, fontWeight: 800 }}>
           <span>New Total</span><span style={{ color: C.indigo }}>₹{bill.total.toFixed(2)}</span>
         </div>
-        <button onClick={onClose} style={{ width: '100%', background: C.blue, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', marginTop: 10 }}>முடிந்தது</button>
+        <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+          <button onClick={() => setShowPrint(true)} disabled={bill.items.length === 0} style={{ flex: 1, background: bill.items.length === 0 ? '#C3C8D6' : C.indigo, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: bill.items.length === 0 ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <Icon name="printer" size={16} color={C.white} /> Print
+          </button>
+          <button onClick={onClose} style={{ flex: 1, background: C.blue, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>முடிந்தது</button>
+        </div>
       </div>
+      {showPrint && (
+        <PrintPreviewModal bill={bill} printMode={printMode} setPrintMode={setPrintMode} onClose={() => setShowPrint(false)} companyProfile={companyProfile} />
+      )}
     </div>
   );
 }
