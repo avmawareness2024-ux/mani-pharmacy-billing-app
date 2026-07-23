@@ -15,6 +15,7 @@ import { lookupComposition } from './lib/ai.js';
 // ============ ROOT APP — auth gate + Supabase-backed data ============
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
+  const [role, setRole] = useState(null); // null = PIN not entered yet, 'admin' | 'pharmacist'
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState('');
 
@@ -54,6 +55,7 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession);
+      if (!newSession) setRole(null);
     });
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -332,8 +334,9 @@ export default function App() {
 
   const addProduct = async (product) => {
     const { data, error } = await supabase.from('stock').insert(product).select().single();
-    if (error) { console.error(error); alert('Product சேர்க்க முடியவில்லை: ' + error.message); return; }
+    if (error) { console.error(error); alert('Product சேர்க்க முடியவில்லை: ' + error.message); return null; }
     setStock(prev => [...prev, data]);
+    return data;
   };
 
   const updateStockQty = async (id, newQty) => {
@@ -419,10 +422,11 @@ export default function App() {
     if (error) console.error(error);
   };
 
-  const handleSignOut = () => supabase.auth.signOut();
+  const handleSignOut = () => { supabase.auth.signOut(); setRole(null); };
 
   if (session === undefined) return <SplashScreen text="ஏற்றுகிறது..." />;
   if (!session) return <LoginScreen />;
+  if (!role) return <PinGateScreen onUnlock={setRole} />;
   if (dataLoading) return <SplashScreen text="Data ஏற்றுகிறது..." />;
   if (dataError) return <SplashScreen text={`Error: ${dataError}`} isError />;
 
@@ -440,7 +444,7 @@ export default function App() {
       `}</style>
 
       {screen === 'home' && (
-        <HomeScreen stock={stock} bills={bills} setScreen={setScreen} showCoach={showCoach} setShowCoach={setShowCoach} onSignOut={handleSignOut} companyProfile={companyProfile}
+        <HomeScreen stock={stock} bills={bills} setScreen={setScreen} showCoach={showCoach} setShowCoach={setShowCoach} onSignOut={handleSignOut} companyProfile={companyProfile} role={role}
           onOpenStock={(filter) => { setStockFilter(filter); setScreen('stock'); }} />
       )}
       {screen === 'profile' && <CompanyProfileScreen profile={companyProfile} onSave={updateCompanyProfile} onBack={() => setScreen('home')} />}
@@ -458,7 +462,7 @@ export default function App() {
           customerAge={customerAge} setCustomerAge={setCustomerAge} cartTotal={cartTotal}
           finalizeBill={finalizeBill} onBack={() => setScreen('home')}
           rxWarning={rxWarning} setRxWarning={setRxWarning} confirmRxAndAdd={confirmRxAndAdd}
-          onOpenPrescriptionBill={() => setScreen('prescription-bill')} />
+          onOpenPrescriptionBill={() => setScreen('prescription-bill')} onAddProduct={addProduct} />
       )}
       {screen === 'prescription-bill' && (
         <PrescriptionBillScreen stock={stock} onBack={() => setScreen('billing')}
@@ -474,12 +478,21 @@ export default function App() {
         <ProductDetailScreen product={catalogueProduct} onBack={() => setScreen('catalogue')} onPlaceOrder={placeOrder} />
       )}
       {screen === 'orders' && <OrdersScreen orders={orders} onMarkFulfilled={markOrderFulfilled} onBack={() => setScreen('home')} />}
-      {screen === 'reports' && <ReportsScreen bills={bills} stock={stock} expenses={expenses} onAddExpense={addExpense} onRemoveExpense={removeExpense} manualSales={manualSales} addManualSale={addManualSale} removeManualSale={removeManualSale} onBack={() => setScreen('home')} onOpenA4={() => setShowA4Print(true)} deleteBill={deleteBill} updateBillItemQty={updateBillItemQty} purchases={purchases} companyProfile={companyProfile} />}
+      {screen === 'reports' && (role === 'admin' ? (
+        <ReportsScreen bills={bills} stock={stock} expenses={expenses} onAddExpense={addExpense} onRemoveExpense={removeExpense} manualSales={manualSales} addManualSale={addManualSale} removeManualSale={removeManualSale} onBack={() => setScreen('home')} onOpenA4={() => setShowA4Print(true)} deleteBill={deleteBill} updateBillItemQty={updateBillItemQty} purchases={purchases} companyProfile={companyProfile} />
+      ) : (
+        <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center' }}>
+          <Icon name="alert" size={36} color={C.coral} />
+          <div style={{ fontSize: 15, fontWeight: 700, marginTop: 14, marginBottom: 6 }}>Access இல்லை</div>
+          <div style={{ fontSize: 12.5, color: C.grey, marginBottom: 22 }}>Reports Admin மட்டும் பார்க்க முடியும்</div>
+          <button onClick={() => setScreen('home')} style={{ background: C.blue, color: C.white, border: 'none', borderRadius: 14, padding: '12px 28px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>முகப்புக்கு செல்</button>
+        </div>
+      ))}
 
       {showPrintPreview && lastBill && (
         <PrintPreviewModal bill={lastBill} printMode={printMode} setPrintMode={setPrintMode} onClose={() => { setShowPrintPreview(false); setScreen('home'); }} companyProfile={companyProfile} />
       )}
-      {showA4Print && <A4PrintModal bills={bills} stock={stock} purchases={purchases} onClose={() => setShowA4Print(false)} />}
+      {showA4Print && <A4PrintModal bills={bills} stock={stock} purchases={purchases} onClose={() => setShowA4Print(false)} companyProfile={companyProfile} />}
     </div>
   );
 }
@@ -490,6 +503,56 @@ function SplashScreen({ text, isError }) {
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       {!isError && <div style={{ width: 40, height: 40, borderRadius: '50%', border: `4px solid ${C.lavender}`, borderTopColor: C.blue, animation: 'spin 0.8s linear infinite' }} />}
       <div style={{ fontSize: 13.5, color: isError ? C.coral : C.grey, fontWeight: 600, maxWidth: 320, textAlign: 'center', padding: '0 20px' }}>{text}</div>
+    </div>
+  );
+}
+
+// ============ PIN GATE — Admin (1234, full access) vs Pharmacist (4321, no Reports) ============
+function PinGateScreen({ onUnlock }) {
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+
+  const handleDigit = (d) => {
+    if (pin.length >= 4) return;
+    const next = pin + d;
+    setError('');
+    setPin(next);
+    if (next.length === 4) {
+      if (next === '1234') onUnlock('admin');
+      else if (next === '4321') onUnlock('pharmacist');
+      else { setError('தவறான PIN — மீண்டும் முயற்சி பண்ணுங்க'); setTimeout(() => setPin(''), 400); }
+    }
+  };
+  const handleBackspace = () => { setError(''); setPin(pin.slice(0, -1)); };
+
+  return (
+    <div style={{ minHeight: '100vh', background: `linear-gradient(135deg, ${C.indigo} 0%, ${C.indigoDeep} 100%)`, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, fontFamily: "'Poppins', system-ui, sans-serif" }}>
+      <style>{`
+        button { transition: transform 0.12s ease, filter 0.12s ease; }
+        button:not(:disabled):hover { filter: brightness(1.06); }
+        button:not(:disabled):active { transform: scale(0.96); }
+      `}</style>
+      <div style={{ width: '100%', maxWidth: 340, background: C.white, borderRadius: 24, padding: '32px 28px', boxShadow: '0 20px 60px rgba(0,0,0,0.35)', textAlign: 'center' }}>
+        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 18, fontWeight: 700, color: C.ink, marginBottom: 4 }}>PIN Enter பண்ணுங்க</div>
+        <div style={{ color: C.grey, fontSize: 12, marginBottom: 20 }}>Admin அல்லது Pharmacist PIN Type பண்ணுங்க</div>
+
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginBottom: 16 }}>
+          {[0, 1, 2, 3].map(i => (
+            <div key={i} style={{ width: 16, height: 16, borderRadius: '50%', border: `2px solid ${C.indigo}`, background: pin.length > i ? C.indigo : 'transparent' }} />
+          ))}
+        </div>
+
+        {error && <div style={{ background: '#FDEDEA', color: C.coral, fontSize: 12, fontWeight: 600, borderRadius: 10, padding: '9px 12px', marginBottom: 16 }}>{error}</div>}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
+            <button key={d} onClick={() => handleDigit(d)} style={{ padding: '16px 0', borderRadius: 14, border: `1.5px solid #EEF0F4`, background: C.cream, fontSize: 18, fontWeight: 700, color: C.ink, cursor: 'pointer' }}>{d}</button>
+          ))}
+          <div />
+          <button onClick={() => handleDigit('0')} style={{ padding: '16px 0', borderRadius: 14, border: `1.5px solid #EEF0F4`, background: C.cream, fontSize: 18, fontWeight: 700, color: C.ink, cursor: 'pointer' }}>0</button>
+          <button onClick={handleBackspace} style={{ padding: '16px 0', borderRadius: 14, border: 'none', background: 'none', fontSize: 15, fontWeight: 700, color: C.grey, cursor: 'pointer' }}>⌫</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -512,11 +575,12 @@ function TopBar({ title, onBack, right }) {
 }
 
 // ============ HOME ============
-function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOut, companyProfile, onOpenStock }) {
+function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOut, companyProfile, onOpenStock, role }) {
   const soldLast30 = computeSoldLast30Days(bills);
   const lowStock = stock.filter(s => s.qty < (soldLast30[s.id] || 0)).length;
   const expiring = stock.filter(s => (new Date(s.expiry) - new Date()) / 86400000 < EXPIRY_WARNING_DAYS).length;
   const todaySales = bills.reduce((s, b) => s + b.total, 0);
+  const isAdmin = role === 'admin';
 
   return (
     <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream, display: 'flex', flexDirection: 'column' }}>
@@ -537,14 +601,17 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
               <div style={{ color: 'rgba(255,255,255,0.75)', fontSize: 11.5 }}>{companyProfile.tagline}</div>
             </div>
           </button>
-          <button onClick={onSignOut} title="வெளியேறு" style={{ width: 34, height: 34, borderRadius: 10, border: 'none', background: 'rgba(255,255,255,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
-            <Icon name="logout" size={16} color={C.white} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: 'rgba(255,255,255,0.85)', background: 'rgba(255,255,255,0.14)', padding: '4px 9px', borderRadius: 20 }}>{isAdmin ? 'Admin' : 'Pharmacist'}</span>
+            <button onClick={onSignOut} title="வெளியேறு" style={{ width: 34, height: 34, borderRadius: 10, border: 'none', background: 'rgba(255,255,255,0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
+              <Icon name="logout" size={16} color={C.white} />
+            </button>
+          </div>
         </div>
       </div>
 
       <div style={{ padding: '0 16px', marginTop: -40, position: 'relative', display: 'flex', gap: 10 }}>
-        <MiniStat label="இன்று Sales" value={`₹${todaySales.toFixed(0)}`} icon="money" accent={C.blue} onClick={() => setScreen('reports')} />
+        <MiniStat label="இன்று Sales" value={`₹${todaySales.toFixed(0)}`} icon="money" accent={C.blue} onClick={isAdmin ? () => setScreen('reports') : undefined} />
         <MiniStat label="Low Stock" value={lowStock} icon="alert" accent={C.orange} warn={lowStock > 0} onClick={() => onOpenStock('low')} />
         <MiniStat label="Expiry Soon" value={expiring} icon="alert" accent={C.coral} warn={expiring > 0} onClick={() => onOpenStock('expiring')} />
       </div>
@@ -567,7 +634,7 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
 
       <div style={{ padding: '10px 16px 100px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         <SmallCard icon="box" label="Stock பார்க்க" sub={`${stock.length} Products`} onClick={() => onOpenStock(null)} accent={C.green} />
-        <SmallCard icon="trend" label="Reports & Profit" sub={`${bills.length} Bills இன்று`} onClick={() => setScreen('reports')} accent={C.indigo} />
+        {isAdmin && <SmallCard icon="trend" label="Reports & Profit" sub={`${bills.length} Bills இன்று`} onClick={() => setScreen('reports')} accent={C.indigo} />}
         <SmallCard icon="store" label="Online Catalogue" sub="Social Media Share" onClick={() => setScreen('catalogue')} accent={C.gold} />
         <SmallCard icon="handshake" label="Online Orders" sub="Customer Orders" onClick={() => setScreen('orders')} accent={C.blue} />
       </div>
@@ -584,7 +651,7 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
 
 function MiniStat({ label, value, icon, warn, accent, onClick }) {
   return (
-    <button onClick={onClick} style={{ flex: 1, background: C.white, border: 'none', borderRadius: 16, padding: '14px 12px', boxShadow: '0 8px 20px rgba(45,20,80,0.10)', cursor: 'pointer', textAlign: 'left' }}>
+    <button onClick={onClick} disabled={!onClick} style={{ flex: 1, background: C.white, border: 'none', borderRadius: 16, padding: '14px 12px', boxShadow: '0 8px 20px rgba(45,20,80,0.10)', cursor: onClick ? 'pointer' : 'default', textAlign: 'left' }}>
       <Icon name={icon} size={16} color={warn ? C.coral : accent} />
       <div style={{ fontSize: 18, fontWeight: 800, color: warn ? C.coral : C.ink, marginTop: 6, fontFamily: "'Baloo 2', sans-serif" }}>{value}</div>
       <div style={{ fontSize: 10, color: C.grey, marginTop: 1 }}>{label}</div>
@@ -1019,12 +1086,19 @@ function AddedSuccessScreen({ count, onDone }) {
 }
 
 // ============ BILLING ============
-function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, doctors, onAddDoctor, selectedDoctor, setSelectedDoctor, customers, onAddCustomer, customerName, setCustomerName, customerAge, setCustomerAge, cartTotal, finalizeBill, onBack, rxWarning, setRxWarning, confirmRxAndAdd, onOpenPrescriptionBill }) {
+function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, doctors, onAddDoctor, selectedDoctor, setSelectedDoctor, customers, onAddCustomer, customerName, setCustomerName, customerAge, setCustomerAge, cartTotal, finalizeBill, onBack, rxWarning, setRxWarning, confirmRxAndAdd, onOpenPrescriptionBill, onAddProduct }) {
   const [search, setSearch] = useState('');
   const [showCustomerSuggest, setShowCustomerSuggest] = useState(false);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [showAddDoctor, setShowAddDoctor] = useState(false);
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
   const filtered = stock.filter(s => s.name.toLowerCase().includes(search.toLowerCase()) && s.qty > 0);
+
+  const quickAddAndCart = async (product) => {
+    const created = await onAddProduct(product);
+    if (created) addToCart(created);
+    setShowQuickAdd(false);
+  };
 
   const customerSuggestions = customerName.trim().length > 0
     ? customers.filter(c => c.name.toLowerCase().includes(customerName.trim().toLowerCase()))
@@ -1096,9 +1170,14 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
         </div>
         <div style={{ fontSize: 10, color: '#B0B8C4', marginBottom: 12 }}>+ Click பண்ணி புதிய Doctor சேர்க்கலாம் (Reg No, Phone உடன்)</div>
 
-        <div style={{ position: 'relative', marginBottom: 12 }}>
-          <div style={{ position: 'absolute', left: 14, top: 13 }}><Icon name="search" size={16} color={C.grey} /></div>
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Medicine பெயர் Type பண்ணுங்க..." style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px 12px 40px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white }} />
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <div style={{ position: 'relative', flex: 1 }}>
+            <div style={{ position: 'absolute', left: 14, top: 13 }}><Icon name="search" size={16} color={C.grey} /></div>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Medicine பெயர் Type பண்ணுங்க..." style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px 12px 40px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white }} />
+          </div>
+          <button onClick={() => setShowQuickAdd(true)} title="புது Medicine உடனே சேர்" style={{ width: 44, borderRadius: 14, border: 'none', background: C.blue, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
+            <Icon name="plus" size={18} color={C.white} />
+          </button>
         </div>
 
         {filtered.map(item => (
@@ -1125,6 +1204,7 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
         {rxWarning && <PrescriptionModal item={rxWarning} onCancel={() => setRxWarning(null)} onConfirm={confirmRxAndAdd} />}
         {showAddCustomer && <AddCustomerModal onAdd={addNewCustomer} onClose={() => setShowAddCustomer(false)} />}
         {showAddDoctor && <AddDoctorModal onAdd={addNewDoctor} onClose={() => setShowAddDoctor(false)} />}
+        {showQuickAdd && <AddProductModal onAdd={quickAddAndCart} onClose={() => setShowQuickAdd(false)} />}
       </div>
 
       {cart.length > 0 && (
@@ -2967,10 +3047,12 @@ function OrdersScreen({ orders, onMarkFulfilled, onBack }) {
 }
 
 // ============ PRINT — FILTERS + SIZE OPTIONS (A4 / Half-A4 / Thermal) ============
-function A4PrintModal({ bills, stock, purchases, onClose }) {
-  const [mode, setMode] = useState('date'); // date, schedule, customer
+function A4PrintModal({ bills, stock, purchases, onClose, companyProfile }) {
+  const [mode, setMode] = useState('bill'); // bill, date, schedule, customer
   const [selectedSchedule, setSelectedSchedule] = useState('H');
   const [customerQuery, setCustomerQuery] = useState('');
+  const [billQuery, setBillQuery] = useState('');
+  const [selectedBillId, setSelectedBillId] = useState(null);
   const [printSize, setPrintSize] = useState('a4');
   const [showPreview, setShowPreview] = useState(false);
   const [dateFrom, setDateFrom] = useState(new Date().toISOString().split('T')[0]);
@@ -2988,21 +3070,34 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
   };
   const rangedBills = bills.filter(b => inRange(b.dateISO));
   const rangedPurchases = purchases.filter(p => inRange(p.dateISO));
-  const scheduleItems = stock.filter(s => s.schedule === selectedSchedule);
   const customerBills = bills.filter(b => b.customerName && b.customerName.toLowerCase().includes(customerQuery.toLowerCase()) && inRange(b.dateISO));
+  const matchingBills = billQuery.trim()
+    ? bills.filter(b => b.id.toLowerCase().includes(billQuery.trim().toLowerCase()) || (b.customerName || '').toLowerCase().includes(billQuery.trim().toLowerCase()))
+    : bills.slice(0, 20);
+  const selectedBill = bills.find(b => b.id === selectedBillId) || null;
+
+  // Legally-required audit trail — one row per dispensed Schedule H/H1/X
+  // line item (not just current stock), with the Bill/Doctor/Patient it
+  // was sold under, inside the selected date range.
+  const scheduleBillLines = rangedBills.flatMap(b => (b.items || [])
+    .filter(it => it.schedule === selectedSchedule)
+    .map(it => ({ ...it, billId: b.id, billDate: b.date, doctor: b.doctor, customerName: b.customerName, customerAge: b.customerAge })));
 
   const PRINT_SIZES = {
     a4: { label: 'A4 Landscape', sub: '297 × 210mm — Full Page Report', ratio: '297/210' },
+    a4portrait: { label: 'A4 Portrait', sub: '210 × 297mm — நேர்நிலை Report', ratio: '210/297' },
     half: { label: 'Half A4 (A5)', sub: '210 × 148mm — சிறிய Report', ratio: '210/148' },
     thermal: { label: 'Thermal/Thermocol Printer', sub: '80mm/58mm Roll — Receipt Style', ratio: 'thermal' },
   };
+  const pageSizeCss = printSize === 'half' ? 'A5 landscape' : printSize === 'a4portrait' ? 'A4 portrait' : 'A4 landscape';
 
-  const thermalTitle = mode === 'date' ? `${dateFrom}${dateTo !== dateFrom ? ' to ' + dateTo : ''} Report` : mode === 'schedule' ? `Schedule ${selectedSchedule} Register` : 'Customer History';
+  const thermalTitle = mode === 'bill' ? `Bill ${selectedBill?.id || ''}` : mode === 'date' ? `${dateFrom}${dateTo !== dateFrom ? ' to ' + dateTo : ''} Report` : mode === 'schedule' ? `Schedule ${selectedSchedule} Register` : 'Customer History';
   const buildThermalLines = () => {
     const lines = [];
+    if (mode === 'bill' && selectedBill) selectedBill.items.forEach(it => lines.push(`${it.name} x${it.saleQty}  Rs.${(it.mrp * it.saleQty).toFixed(0)}`));
     if (mode === 'date' && includeSales) rangedBills.forEach(b => lines.push(`${b.id} ${b.customerName || ''}  Rs.${b.total.toFixed(0)}`));
     if (mode === 'date' && includePurchase) rangedPurchases.forEach(p => lines.push(`${p.supplier?.name || ''} · ${p.date}  Rs.${p.total.toFixed(0)}`));
-    if (mode === 'schedule') scheduleItems.forEach(s => lines.push(`${s.name}  ${s.qty}u`));
+    if (mode === 'schedule') scheduleBillLines.forEach(l => lines.push(`${l.billId} ${l.name} x${l.saleQty}  Rs.${(l.mrp * l.saleQty).toFixed(0)}`));
     if (mode === 'customer') (customerQuery ? customerBills : rangedBills).forEach(b => lines.push(`${b.customerName || '-'}  Rs.${b.total.toFixed(0)}`));
     return lines;
   };
@@ -3030,17 +3125,21 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
     const isThermal = printSize === 'thermal';
     return (
       <div style={{ position: 'fixed', inset: 0, background: 'rgba(28,20,45,0.7)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-        <div style={{ background: C.white, borderRadius: 12, width: '100%', maxWidth: isThermal ? 420 : 900, maxHeight: '90vh', overflow: 'auto', padding: 0 }}>
+        <div style={{ background: C.white, borderRadius: 12, width: '100%', maxWidth: isThermal ? 420 : printSize === 'a4portrait' ? 650 : 900, maxHeight: '90vh', overflow: 'auto', padding: 0 }}>
           <div style={{ background: '#E9EBEF', padding: 24 }}>
             {isThermal ? (
               <div style={{ background: C.white, width: 300, margin: '0 auto', padding: '20px 16px', fontFamily: 'monospace', fontSize: 11, boxShadow: '0 4px 20px rgba(0,0,0,0.12)' }}>
-                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 12.5 }}>மணி பார்மசி</div>
+                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 12.5 }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
                 <div style={{ textAlign: 'center', fontSize: 9.5, color: '#888' }}>
+                  {mode === 'bill' && `Bill ${selectedBill?.id || ''} · ${selectedBill?.customerName || 'Walk-in'}`}
                   {mode === 'date' && `${dateFrom}${dateTo !== dateFrom ? ' to ' + dateTo : ''}${includeSales && includePurchase ? ' (Sales+Purchase)' : includePurchase ? ' (Purchase)' : ' (Sales)'}`}
                   {mode === 'schedule' && `Schedule ${selectedSchedule} Register`}
                   {mode === 'customer' && 'Customer History'}
                 </div>
                 <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
+                {mode === 'bill' && selectedBill && selectedBill.items.map((it, i) => (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}><span>{it.name} x{it.saleQty}</span><span>₹{(it.mrp * it.saleQty).toFixed(0)}</span></div>
+                ))}
                 {mode === 'date' && includeSales && rangedBills.map(b => (
                   <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}><span>{b.id} {b.customerName || ''}</span><span>₹{b.total.toFixed(0)}</span></div>
                 ))}
@@ -3050,8 +3149,11 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{p.date}</span><span>₹{p.total.toFixed(0)}</span></div>
                   </div>
                 ))}
-                {mode === 'schedule' && scheduleItems.map(s => (
-                  <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}><span>{s.name}</span><span>{s.qty}u</span></div>
+                {mode === 'schedule' && scheduleBillLines.map((l, i) => (
+                  <div key={i} style={{ padding: '3px 0', borderBottom: '1px dashed #ddd' }}>
+                    <div>{l.billId} · {l.name}</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{l.customerName || '-'} x{l.saleQty}</span><span>₹{(l.mrp * l.saleQty).toFixed(0)}</span></div>
+                  </div>
                 ))}
                 {mode === 'customer' && (customerQuery ? customerBills : rangedBills).map(b => (
                   <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}><span>{b.customerName || '-'}</span><span>₹{b.total.toFixed(0)}</span></div>
@@ -3060,14 +3162,15 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
                 <div style={{ textAlign: 'center', fontSize: 9 }}>உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு</div>
               </div>
             ) : (
-              <div id="a4-printable-report" style={{ background: C.white, aspectRatio: printSize === 'half' ? '210/148' : '297/210', width: '100%', padding: printSize === 'half' ? '20px 26px' : '28px 36px', boxShadow: '0 4px 20px rgba(0,0,0,0.12)', fontFamily: "'Poppins', sans-serif" }}>
+              <div id="a4-printable-report" style={{ background: C.white, aspectRatio: printSize === 'half' ? '210/148' : printSize === 'a4portrait' ? '210/297' : '297/210', width: '100%', padding: printSize === 'half' ? '20px 26px' : '28px 36px', boxShadow: '0 4px 20px rgba(0,0,0,0.12)', fontFamily: "'Poppins', sans-serif" }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${C.indigo}`, paddingBottom: 12, marginBottom: 16 }}>
                   <div>
-                    <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: printSize === 'half' ? 17 : 22, fontWeight: 700, color: C.indigo }}>மணி பார்மசி</div>
-                    <div style={{ fontSize: 10.5, color: C.grey }}>ஜமுனாமரத்தூர், இந்தியன் வங்கி எதிரில் · GST: 33ABCDE1234F1Z5</div>
+                    <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: printSize === 'half' ? 17 : 22, fontWeight: 700, color: C.indigo }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
+                    <div style={{ fontSize: 10.5, color: C.grey }}>{companyProfile?.address || 'ஜமுனாமரத்தூர், இந்தியன் வங்கி எதிரில்'}{companyProfile?.gstin ? ` · GST: ${companyProfile.gstin}` : ''}</div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: printSize === 'half' ? 13 : 15, fontWeight: 700, color: C.ink }}>
+                      {mode === 'bill' && `Bill: ${selectedBill?.id || ''}`}
                       {mode === 'date' && `${dateFrom}${dateTo !== dateFrom ? ' to ' + dateTo : ''} Report`}
                       {mode === 'schedule' && `Schedule ${selectedSchedule} Drug Register`}
                       {mode === 'customer' && 'Customer Purchase History'}
@@ -3075,6 +3178,36 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
                     <div style={{ fontSize: 10.5, color: C.grey }}>{new Date().toLocaleDateString('en-IN')}</div>
                   </div>
                 </div>
+
+                {mode === 'bill' && selectedBill && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: C.grey, marginBottom: 12 }}>
+                      <span>Patient: <b style={{ color: C.ink }}>{selectedBill.customerName || 'Walk-in Customer'}{selectedBill.customerAge ? ` (${selectedBill.customerAge}y)` : ''}</b></span>
+                      <span>Doctor: <b style={{ color: C.ink }}>{selectedBill.doctor}</b></span>
+                      <span>Date: <b style={{ color: C.ink }}>{selectedBill.date}</b></span>
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5, marginBottom: 12 }}>
+                      <thead><tr style={{ background: C.lavender }}>{['Product Detail', 'Pack', 'Batch', 'Expiry', 'Qty', 'Rate', 'Total'].map(h => <th key={h} style={{ padding: '8px 10px', textAlign: h === 'Product Detail' ? 'left' : 'right', fontWeight: 700, color: C.indigo }}>{h}</th>)}</tr></thead>
+                      <tbody>{selectedBill.items.map((it, i) => (
+                        <tr key={i} style={{ borderBottom: '1px solid #EEF0F4' }}>
+                          <td style={{ padding: '7px 10px' }}>{it.name}{it.composition ? <div style={{ fontSize: 9.5, color: C.grey, fontStyle: 'italic' }}>{it.composition}</div> : null}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.pack || '-'}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.batch || '-'}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.expiry || '-'}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right' }}>{it.saleQty}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right' }}>₹{it.mrp}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 700 }}>₹{(it.mrp * it.saleQty).toFixed(2)}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', fontSize: 14, fontWeight: 800, color: C.indigo, marginBottom: 8 }}>
+                      Total: ₹{selectedBill.total.toFixed(2)}
+                    </div>
+                  </>
+                )}
+                {mode === 'bill' && !selectedBill && (
+                  <div style={{ padding: 40, textAlign: 'center', color: C.grey }}>ஒரு Bill Select பண்ணவில்லை</div>
+                )}
 
                 {mode === 'date' && includeSales && (
                   <div style={{ marginBottom: includePurchase ? 20 : 0 }}>
@@ -3113,17 +3246,25 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
                 )}
 
                 {mode === 'schedule' && (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                    <thead><tr style={{ background: C.lavender }}>{['Product', 'Batch', 'MFR', 'Qty', 'Rack', 'Expiry'].map(h => <th key={h} style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700, color: C.indigo }}>{h}</th>)}</tr></thead>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10.5 }}>
+                    <thead><tr style={{ background: C.lavender }}>{['Bill No', 'Date', 'Doctor', 'Patient', 'Product', 'Pack', 'Batch', 'Expiry', 'Qty', 'Rate', 'Total'].map(h => <th key={h} style={{ padding: '7px 8px', textAlign: ['Bill No', 'Date', 'Doctor', 'Patient', 'Product'].includes(h) ? 'left' : 'right', fontWeight: 700, color: C.indigo }}>{h}</th>)}</tr></thead>
                     <tbody>
-                      {scheduleItems.map(s => (
-                        <tr key={s.id} style={{ borderBottom: '1px solid #EEF0F4' }}>
-                          <td style={{ padding: '7px 10px' }}>{s.name}</td><td style={{ padding: '7px 10px' }}>{s.batch}</td>
-                          <td style={{ padding: '7px 10px' }}>{s.mfr}</td><td style={{ padding: '7px 10px' }}>{s.qty}</td>
-                          <td style={{ padding: '7px 10px' }}>{s.rack}</td><td style={{ padding: '7px 10px' }}>{s.expiry}</td>
+                      {scheduleBillLines.map((l, i) => (
+                        <tr key={i} style={{ borderBottom: '1px solid #EEF0F4' }}>
+                          <td style={{ padding: '6px 8px' }}>{l.billId}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.billDate}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.doctor}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.customerName || '-'}{l.customerAge ? ` (${l.customerAge}y)` : ''}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.name}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.pack || '-'}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.batch || '-'}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.expiry || '-'}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.saleQty}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>₹{l.mrp}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>₹{(l.mrp * l.saleQty).toFixed(2)}</td>
                         </tr>
                       ))}
-                      {scheduleItems.length === 0 && <tr><td colSpan={6} style={{ padding: 20, textAlign: 'center', color: C.grey }}>Schedule {selectedSchedule} Products இல்லை</td></tr>}
+                      {scheduleBillLines.length === 0 && <tr><td colSpan={11} style={{ padding: 20, textAlign: 'center', color: C.grey }}>இந்த Date Range-ல் Schedule {selectedSchedule} Sales இல்லை</td></tr>}
                     </tbody>
                   </table>
                 )}
@@ -3141,7 +3282,16 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
                   </table>
                 )}
 
-                <div style={{ marginTop: 24, fontSize: 9.5, color: C.grey, textAlign: 'center' }}>உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு · {PRINT_SIZES[printSize].label} Print</div>
+                {(mode === 'bill' || mode === 'schedule') && (
+                  <div style={{ marginTop: 40, display: 'flex', justifyContent: 'flex-end' }}>
+                    <div style={{ textAlign: 'center' }}>
+                      <div style={{ borderTop: '1.5px solid #333', width: 180, marginBottom: 4 }} />
+                      <div style={{ fontSize: 10.5, color: C.grey }}>Pharmacist Signature</div>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ marginTop: 24, fontSize: 9.5, color: C.grey, textAlign: 'center' }}>{companyProfile?.tagline || 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'} · {PRINT_SIZES[printSize].label} Print</div>
               </div>
             )}
           </div>
@@ -3163,7 +3313,7 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
             body * { visibility: hidden; }
             #a4-printable-report, #a4-printable-report * { visibility: visible; }
             #a4-printable-report { position: absolute; top: 0; left: 0; width: 100%; box-shadow: none !important; }
-            @page { size: ${printSize === 'half' ? 'A5' : 'A4'} landscape; margin: 10mm; }
+            @page { size: ${pageSizeCss}; margin: 10mm; }
           }
         `}</style>
       </div>
@@ -3177,10 +3327,30 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
         <div style={{ fontSize: 12.5, color: C.grey, marginBottom: 16 }}>எப்படி Print பண்ணணும் என்று Select பண்ணுங்க</div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+          <ModeOption active={mode === 'bill'} icon="bill" label="Standard Bill" sub="ஒரு குறிப்பிட்ட Bill முழுவதும் Print" onClick={() => setMode('bill')} />
           <ModeOption active={mode === 'date'} icon="calendar" label="தேதி வாரியாக" sub="குறிப்பிட்ட தேதியில் Purchase/Sales" onClick={() => setMode('date')} />
-          <ModeOption active={mode === 'schedule'} icon="filter" label="Schedule Drug வாரியாக" sub="H / H1 / X மருந்துகள் மட்டும்" onClick={() => setMode('schedule')} />
+          <ModeOption active={mode === 'schedule'} icon="filter" label="Schedule Drug வாரியாக" sub="H / H1 / X மருந்துகள் — Bill History உடன்" onClick={() => setMode('schedule')} />
           <ModeOption active={mode === 'customer'} icon="grid" label="Customer வாரியாக" sub="ஒரு Customer-இன் History" onClick={() => setMode('customer')} />
         </div>
+
+        {mode === 'bill' && (
+          <div style={{ marginBottom: 16 }}>
+            <input value={billQuery} onChange={e => setBillQuery(e.target.value)} placeholder="Bill No அல்லது Customer பெயர் Type பண்ணுங்க..."
+              style={{ width: '100%', boxSizing: 'border-box', padding: '11px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 13, marginBottom: 10 }} />
+            <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {matchingBills.map(b => (
+                <button key={b.id} onClick={() => setSelectedBillId(b.id)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: 10, border: `1.5px solid ${selectedBillId === b.id ? C.blue : '#EEF0F4'}`, background: selectedBillId === b.id ? '#EFF4FE' : C.white, cursor: 'pointer', textAlign: 'left' }}>
+                  <div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink }}>{b.id} · {b.customerName || 'Walk-in'}</div>
+                    <div style={{ fontSize: 10.5, color: C.grey }}>{b.date}</div>
+                  </div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: C.indigo }}>₹{b.total.toFixed(2)}</div>
+                </button>
+              ))}
+              {matchingBills.length === 0 && <div style={{ textAlign: 'center', color: C.grey, fontSize: 12, padding: '14px 0' }}>Bill கிடைக்கவில்லை</div>}
+            </div>
+          </div>
+        )}
 
         {mode === 'date' && (
           <div style={{ marginBottom: 16 }}>
@@ -3276,7 +3446,8 @@ function A4PrintModal({ bills, stock, purchases, onClose }) {
           ))}
         </div>
 
-        <button onClick={() => setShowPreview(true)} style={{ width: '100%', background: C.blue, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <button onClick={() => setShowPreview(true)} disabled={mode === 'bill' && !selectedBill}
+          style={{ width: '100%', background: (mode === 'bill' && !selectedBill) ? '#C3C8D6' : C.blue, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: (mode === 'bill' && !selectedBill) ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           <Icon name="printer" size={16} color={C.white} /> Preview பாருங்க
         </button>
         <button onClick={onClose} style={{ width: '100%', background: 'none', border: 'none', color: C.grey, fontSize: 13, padding: '14px 0 2px', cursor: 'pointer' }}>Cancel</button>
