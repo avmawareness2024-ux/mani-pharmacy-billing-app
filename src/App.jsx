@@ -3083,6 +3083,19 @@ function A4PrintModal({ bills, stock, purchases, onClose, companyProfile }) {
     .filter(it => it.schedule === selectedSchedule)
     .map(it => ({ ...it, billId: b.id, billDate: b.date, doctor: b.doctor, customerName: b.customerName, customerAge: b.customerAge })));
 
+  // Same per-line breakdown for the Date-wise Sales report — every product
+  // sold, not just a one-row-per-bill summary.
+  const dateSaleLines = rangedBills.flatMap(b => (b.items || [])
+    .map(it => ({ ...it, billId: b.id, billDate: b.date, doctor: b.doctor, customerName: b.customerName, customerAge: b.customerAge })));
+
+  // 'Standard Bill' mode always keeps a valid selection (defaults to the
+  // most recent matching bill) so Preview/Print never looks stuck.
+  useEffect(() => {
+    if (mode !== 'bill') return;
+    const stillValid = matchingBills.some(b => b.id === selectedBillId);
+    if (!stillValid && matchingBills.length > 0) setSelectedBillId(matchingBills[0].id);
+  }, [mode, billQuery, bills]);
+
   const PRINT_SIZES = {
     a4: { label: 'A4 Landscape', sub: '297 × 210mm — Full Page Report', ratio: '297/210' },
     a4portrait: { label: 'A4 Portrait', sub: '210 × 297mm — நேர்நிலை Report', ratio: '210/297' },
@@ -3212,16 +3225,24 @@ function A4PrintModal({ bills, stock, purchases, onClose, companyProfile }) {
                 {mode === 'date' && includeSales && (
                   <div style={{ marginBottom: includePurchase ? 20 : 0 }}>
                     <div style={{ fontSize: 12, fontWeight: 700, color: C.blue, marginBottom: 6 }}>Sales</div>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                      <thead><tr style={{ background: C.lavender }}>{['Bill No', 'Date', 'Time', 'Customer', 'Doctor', 'Items', 'Amount'].map(h => <th key={h} style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700, color: C.indigo }}>{h}</th>)}</tr></thead>
-                      <tbody>{rangedBills.map(b => (
-                        <tr key={b.id} style={{ borderBottom: '1px solid #EEF0F4' }}>
-                          <td style={{ padding: '7px 10px' }}>{b.id}</td><td style={{ padding: '7px 10px' }}>{b.date}</td><td style={{ padding: '7px 10px' }}>{b.time}</td>
-                          <td style={{ padding: '7px 10px' }}>{b.customerName || '-'}</td><td style={{ padding: '7px 10px' }}>{b.doctor}</td>
-                          <td style={{ padding: '7px 10px' }}>{b.items.length}</td><td style={{ padding: '7px 10px', fontWeight: 700 }}>₹{b.total.toFixed(2)}</td>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10.5 }}>
+                      <thead><tr style={{ background: C.lavender }}>{['Bill No', 'Date', 'Doctor', 'Patient', 'Product', 'Pack', 'Batch', 'Expiry', 'Qty', 'Rate', 'Total'].map(h => <th key={h} style={{ padding: '7px 8px', textAlign: ['Bill No', 'Date', 'Doctor', 'Patient', 'Product'].includes(h) ? 'left' : 'right', fontWeight: 700, color: C.indigo }}>{h}</th>)}</tr></thead>
+                      <tbody>{dateSaleLines.map((l, i) => (
+                        <tr key={i} style={{ borderBottom: '1px solid #EEF0F4' }}>
+                          <td style={{ padding: '6px 8px' }}>{l.billId}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.billDate}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.doctor}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.customerName || '-'}{l.customerAge ? ` (${l.customerAge}y)` : ''}</td>
+                          <td style={{ padding: '6px 8px' }}>{l.name}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.pack || '-'}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.batch || '-'}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.expiry || '-'}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>{l.saleQty}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right' }}>₹{l.mrp}</td>
+                          <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>₹{(l.mrp * l.saleQty).toFixed(2)}</td>
                         </tr>
                       ))}
-                      {rangedBills.length === 0 && <tr><td colSpan={7} style={{ padding: 16, textAlign: 'center', color: C.grey }}>இந்த Date Range-ல் Sales இல்லை</td></tr>}
+                      {dateSaleLines.length === 0 && <tr><td colSpan={11} style={{ padding: 16, textAlign: 'center', color: C.grey }}>இந்த Date Range-ல் Sales இல்லை</td></tr>}
                       </tbody>
                     </table>
                   </div>
