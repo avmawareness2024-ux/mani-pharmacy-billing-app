@@ -10,3 +10,11 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+// Multi-shop (subscription) mode. Off by default, so the single-shop
+// Mani Pharmacy deployment behaves exactly as before. When on, every
+// table and function name gets TABLE_PREFIX (e.g. 'ph_' for test tables
+// kept apart inside a shared database) and each login has its own shop.
+export const MULTI_SHOP = import.meta.env.VITE_MULTI_SHOP === '1';
+export const TABLE_PREFIX = MULTI_SHOP ? (import.meta.env.VITE_TABLE_PREFIX || '') : '';
+export const tbl = (name) => TABLE_PREFIX + name;

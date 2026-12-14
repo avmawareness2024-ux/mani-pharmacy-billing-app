@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { C, Icon } from '../lib/constants.jsx';
-import { supabase } from '../lib/supabaseClient.js';
+import { supabase, MULTI_SHOP } from '../lib/supabaseClient.js';
 
 export default function LoginScreen() {
   const [mode, setMode] = useState('signin'); // signin | signup
@@ -49,8 +49,8 @@ export default function LoginScreen() {
       <div style={{ width: '100%', maxWidth: 380, background: C.white, borderRadius: 24, padding: '32px 28px', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' }}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 24 }}>
           <div style={{ width: 54, height: 54, borderRadius: 15, background: `linear-gradient(135deg, ${C.gold}, ${C.orange})`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 24, color: C.indigoDeep, boxShadow: '0 4px 12px rgba(240,166,35,0.4)', marginBottom: 12 }}>℞</div>
-          <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 21, fontWeight: 700, color: C.ink }}>மணி பார்மசி</div>
-          <div style={{ color: C.grey, fontSize: 12, marginTop: 2 }}>உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு</div>
+          <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 21, fontWeight: 700, color: C.ink }}>{MULTI_SHOP ? 'Pharmacy Billing' : 'மணி பார்மசி'}</div>
+          <div style={{ color: C.grey, fontSize: 12, marginTop: 2 }}>{MULTI_SHOP ? 'மருந்தகத்துக்கான Billing App' : 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'}</div>
         </div>
 
         {signupDone ? (
@@ -69,7 +69,7 @@ export default function LoginScreen() {
         ) : (
           <form onSubmit={handleSubmit}>
             <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Email</div>
-            <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="owner@manipharmacy.com" required
+            <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder={MULTI_SHOP ? "owner@yourshop.com" : "owner@manipharmacy.com"} required
               style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 13.5, marginBottom: 14, background: C.cream }} />
 
             <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Password</div>

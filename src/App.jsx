@@ -1,21 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext, createContext } from 'react';
 import * as XLSX from 'xlsx';
 import { C, CATEGORY_COLORS, SCHEDULE_INFO, ALL_CATEGORIES, Icon } from './lib/constants.jsx';
-import { supabase } from './lib/supabaseClient.js';
+import { supabase, tbl, MULTI_SHOP } from './lib/supabaseClient.js';
 import {
   rowToBill, rowToPurchase, rowToOrder, orderToRow, rowToManualSale, manualSaleToRow, rowToReorder, reorderToRow,
   rowToDoctor, doctorToRow, rowToCustomer, customerToRow, rowToSupplier, supplierToRow, rowToCompanyProfile, companyProfileToRow,
   rowToWriteOff, writeOffToRow,
 } from './lib/mappers.js';
 import LoginScreen from './components/LoginScreen.jsx';
+import ShopSetupWizard from './components/ShopSetupWizard.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
-import { buildReceiptEscPos, buildPlainTextEscPos, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
+import { buildReceiptEscPos, buildPlainTextEscPos, shopHeaderLines, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
 import { lookupComposition } from './lib/ai.js';
+
+// The current shop's profile, for screens deep in the tree (share text, order page).
+const ShopContext = createContext({});
 
 // ============ ROOT APP — auth gate + Supabase-backed data ============
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = checking, null = signed out
   const [role, setRole] = useState(null); // null = PIN not entered yet, 'admin' | 'pharmacist'
+  // Multi-shop mode only: undefined = checking, null = this login has no shop yet (show setup)
+  const [shopState, setShopState] = useState(undefined);
+  const [shopReload, setShopReload] = useState(0);
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState('');
 
@@ -35,7 +42,7 @@ export default function App() {
   const [selectedDoctor, setSelectedDoctor] = useState('');
   const [customers, setCustomers] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
-  const [companyProfile, setCompanyProfile] = useState({ name: 'மணி பார்மசி', tagline: 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு', gstin: '', address: '', phone: '', logo: null });
+  const [companyProfile, setCompanyProfile] = useState({ name: MULTI_SHOP ? '' : 'மணி பார்மசி', tagline: MULTI_SHOP ? '' : 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு', gstin: '', address: '', phone: '', logo: null });
   const [customerName, setCustomerName] = useState('');
   const [customerAge, setCustomerAge] = useState('');
   const [printMode, setPrintMode] = useState('bluetooth');
@@ -60,26 +67,43 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // ---- multi-shop: does this login have a shop yet? ----
+  useEffect(() => {
+    if (!MULTI_SHOP || !session) return;
+    let cancelled = false;
+    setShopState(undefined);
+    supabase.from(tbl('shops')).select('*').maybeSingle().then(({ data, error }) => {
+      if (cancelled) return;
+      if (error) { console.error(error); setDataError(error.message); setShopState(null); return; }
+      setShopState(data || null);
+      if (data) setCompanyProfile(rowToCompanyProfile(data));
+    });
+    return () => { cancelled = true; };
+  }, [session, shopReload]);
+
   // ---- initial data fetch, once logged in ----
   useEffect(() => {
     if (!session) return;
+    if (MULTI_SHOP && !shopState) return;
     let cancelled = false;
     (async () => {
       setDataLoading(true);
       setDataError('');
       const [stockRes, billsRes, purchasesRes, expensesRes, manualSalesRes, ordersRes, reorderRes, doctorsRes, customersRes, suppliersRes, profileRes, writeOffsRes] = await Promise.all([
-        supabase.from('stock').select('*').order('id'),
-        supabase.from('bills').select('*').order('created_at', { ascending: false }),
-        supabase.from('purchases').select('*').order('created_at', { ascending: false }),
-        supabase.from('expenses').select('*').order('id'),
-        supabase.from('manual_sales').select('*').order('created_at', { ascending: false }),
-        supabase.from('orders').select('*').order('created_at', { ascending: false }),
-        supabase.from('reorder_list').select('*'),
-        supabase.from('doctors').select('*').order('id'),
-        supabase.from('customers').select('*').order('id'),
-        supabase.from('suppliers').select('*').order('id'),
-        supabase.from('company_profile').select('*').eq('id', 1).maybeSingle(),
-        supabase.from('write_offs').select('*').order('created_at', { ascending: false }),
+        supabase.from(tbl('stock')).select('*').order('id'),
+        supabase.from(tbl('bills')).select('*').order('created_at', { ascending: false }),
+        supabase.from(tbl('purchases')).select('*').order('created_at', { ascending: false }),
+        supabase.from(tbl('expenses')).select('*').order('id'),
+        supabase.from(tbl('manual_sales')).select('*').order('created_at', { ascending: false }),
+        supabase.from(tbl('orders')).select('*').order('created_at', { ascending: false }),
+        supabase.from(tbl('reorder_list')).select('*'),
+        supabase.from(tbl('doctors')).select('*').order('id'),
+        supabase.from(tbl('customers')).select('*').order('id'),
+        supabase.from(tbl('suppliers')).select('*').order('id'),
+        MULTI_SHOP
+          ? supabase.from(tbl('shops')).select('*').maybeSingle()
+          : supabase.from(tbl('company_profile')).select('*').eq('id', 1).maybeSingle(),
+        supabase.from(tbl('write_offs')).select('*').order('created_at', { ascending: false }),
       ]);
       if (cancelled) return;
       const firstError = [stockRes, billsRes, purchasesRes, expensesRes, manualSalesRes, ordersRes, reorderRes, doctorsRes, customersRes, suppliersRes, profileRes, writeOffsRes].find(r => r.error);
@@ -107,7 +131,7 @@ export default function App() {
       setDataLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [session]);
+  }, [session, MULTI_SHOP ? shopState?.id : null]);
 
   const simulateScan = (photoDataUrl) => {
     setScannedPhoto(photoDataUrl || null);
@@ -125,7 +149,7 @@ export default function App() {
 
   const confirmScannedStock = async () => {
     const rowsToInsert = scannedItems.map(({ confidence, ...rest }) => rest);
-    const { data: insertedStock, error: stockErr } = await supabase.from('stock').insert(rowsToInsert).select();
+    const { data: insertedStock, error: stockErr } = await supabase.from(tbl('stock')).insert(rowsToInsert).select();
     if (stockErr) { console.error(stockErr); alert('Stock சேர்க்க முடியவில்லை: ' + stockErr.message); return; }
     setStock(prev => [...prev, ...insertedStock]);
 
@@ -137,7 +161,7 @@ export default function App() {
       total: purchaseTotal,
       purchase_date: new Date().toLocaleDateString('ta-IN'),
     };
-    const { data: insertedPurchase, error: purchaseErr } = await supabase.from('purchases').insert(purchaseRow).select().single();
+    const { data: insertedPurchase, error: purchaseErr } = await supabase.from(tbl('purchases')).insert(purchaseRow).select().single();
     if (purchaseErr) console.error(purchaseErr);
     else setPurchases(prev => [rowToPurchase(insertedPurchase), ...prev]);
 
@@ -168,14 +192,14 @@ export default function App() {
       }
     }
 
-    await Promise.all(updates.map(u => supabase.from('stock').update(u.fields).eq('id', u.id)));
+    await Promise.all(updates.map(u => supabase.from(tbl('stock')).update(u.fields).eq('id', u.id)));
     setStock(prev => prev.map(s => {
       const u = updates.find(x => x.id === s.id);
       return u ? { ...s, ...u.fields } : s;
     }));
 
     if (newRows.length > 0) {
-      const { data: insertedStock, error: stockErr } = await supabase.from('stock').insert(newRows).select();
+      const { data: insertedStock, error: stockErr } = await supabase.from(tbl('stock')).insert(newRows).select();
       if (stockErr) { console.error(stockErr); alert('புது Products சேர்க்க முடியவில்லை: ' + stockErr.message); return; }
       setStock(prev => [...prev, ...insertedStock]);
     }
@@ -188,7 +212,7 @@ export default function App() {
       total: purchaseTotal,
       purchase_date: new Date().toLocaleDateString('ta-IN'),
     };
-    const { data: insertedPurchase, error: purchaseErr } = await supabase.from('purchases').insert(purchaseRow).select().single();
+    const { data: insertedPurchase, error: purchaseErr } = await supabase.from(tbl('purchases')).insert(purchaseRow).select().single();
     if (purchaseErr) { console.error(purchaseErr); alert('Purchase Save ஆகவில்லை: ' + purchaseErr.message); return; }
     setPurchases(prev => [rowToPurchase(insertedPurchase), ...prev]);
 
@@ -213,9 +237,17 @@ export default function App() {
   const removeFromCart = (id) => setCart(cart.filter(c => c.id !== id));
   const cartTotal = cart.reduce((s, c) => s + c.mrp * c.saleQty, 0);
 
+  // Bill numbers: shop prefix + running number. Uses the highest number so far,
+  // so a deleted bill never makes the next number repeat an existing one.
+  const nextBillId = () => {
+    const prefix = MULTI_SHOP ? (companyProfile.billPrefix || 'B') : 'MP';
+    const used = bills.map(b => String(b.id)).filter(id => id.startsWith(prefix)).map(id => parseInt(id.slice(prefix.length), 10)).filter(n => !isNaN(n));
+    return prefix + (Math.max(1000, ...used) + 1);
+  };
+
   const finalizeBill = async () => {
     const billRow = {
-      id: 'MP' + (1000 + bills.length + 1),
+      id: nextBillId(),
       bill_date: new Date().toLocaleDateString('ta-IN'),
       bill_time: new Date().toLocaleTimeString('ta-IN', { hour: '2-digit', minute: '2-digit' }),
       doctor: selectedDoctor,
@@ -224,13 +256,13 @@ export default function App() {
       items: cart,
       total: cartTotal,
     };
-    const { data: insertedBill, error: billErr } = await supabase.from('bills').insert(billRow).select().single();
+    const { data: insertedBill, error: billErr } = await supabase.from(tbl('bills')).insert(billRow).select().single();
     if (billErr) { console.error(billErr); alert('Bill Save ஆகவில்லை: ' + billErr.message); return; }
 
     await Promise.all(cart.map(c => {
       const current = stock.find(s => s.id === c.id);
       const newQty = current ? current.qty - c.saleQty : 0;
-      return supabase.from('stock').update({ qty: newQty }).eq('id', c.id);
+      return supabase.from(tbl('stock')).update({ qty: newQty }).eq('id', c.id);
     }));
 
     const bill = rowToBill(insertedBill);
@@ -244,24 +276,24 @@ export default function App() {
   };
 
   const addExpense = async (exp) => {
-    const { data, error } = await supabase.from('expenses').insert(exp).select().single();
+    const { data, error } = await supabase.from(tbl('expenses')).insert(exp).select().single();
     if (error) { console.error(error); alert('Expense சேர்க்க முடியவில்லை: ' + error.message); return; }
     setExpenses(prev => [...prev, data]);
   };
   const removeExpense = async (id) => {
     setExpenses(prev => prev.filter(e => e.id !== id));
-    const { error } = await supabase.from('expenses').delete().eq('id', id);
+    const { error } = await supabase.from(tbl('expenses')).delete().eq('id', id);
     if (error) console.error(error);
   };
 
   const addManualSale = async (entry) => {
-    const { data, error } = await supabase.from('manual_sales').insert(manualSaleToRow(entry)).select().single();
+    const { data, error } = await supabase.from(tbl('manual_sales')).insert(manualSaleToRow(entry)).select().single();
     if (error) { console.error(error); alert('Sales Entry Save ஆகவில்லை: ' + error.message); return; }
     setManualSales(prev => [rowToManualSale(data), ...prev]);
   };
   const removeManualSale = async (id) => {
     setManualSales(prev => prev.filter(m => m.id !== id));
-    const { error } = await supabase.from('manual_sales').delete().eq('id', id);
+    const { error } = await supabase.from(tbl('manual_sales')).delete().eq('id', id);
     if (error) console.error(error);
   };
 
@@ -270,7 +302,7 @@ export default function App() {
     if (!target) return;
     const newVal = !target.catalogue;
     setStock(prev => prev.map(s => s.id === id ? { ...s, catalogue: newVal } : s));
-    const { error } = await supabase.from('stock').update({ catalogue: newVal }).eq('id', id);
+    const { error } = await supabase.from(tbl('stock')).update({ catalogue: newVal }).eq('id', id);
     if (error) { console.error(error); setStock(prev => prev.map(s => s.id === id ? { ...s, catalogue: !newVal } : s)); }
   };
 
@@ -278,34 +310,34 @@ export default function App() {
     if (reorderList.find(r => r.productId === item.id)) return;
     const entry = { productId: item.id, name: item.name, currentQty: item.qty, orderQty: item.qty || 1, supplier: '', reminderDate: '' };
     setReorderList(prev => [...prev, entry]);
-    const { error } = await supabase.from('reorder_list').insert(reorderToRow(entry));
+    const { error } = await supabase.from(tbl('reorder_list')).insert(reorderToRow(entry));
     if (error) console.error(error);
   };
   const removeFromReorder = async (productId) => {
     setReorderList(prev => prev.filter(r => r.productId !== productId));
-    const { error } = await supabase.from('reorder_list').delete().eq('product_id', productId);
+    const { error } = await supabase.from(tbl('reorder_list')).delete().eq('product_id', productId);
     if (error) console.error(error);
   };
   const updateReorder = async (productId, patch) => {
     setReorderList(prev => prev.map(r => r.productId === productId ? { ...r, ...patch } : r));
-    const { error } = await supabase.from('reorder_list').update(reorderToRow(patch)).eq('product_id', productId);
+    const { error } = await supabase.from(tbl('reorder_list')).update(reorderToRow(patch)).eq('product_id', productId);
     if (error) console.error(error);
   };
 
   const markOrderFulfilled = async (id) => {
     setOrders(prev => prev.map(o => o.id === id ? { ...o, status: 'fulfilled' } : o));
-    const { error } = await supabase.from('orders').update({ status: 'fulfilled' }).eq('id', id);
+    const { error } = await supabase.from(tbl('orders')).update({ status: 'fulfilled' }).eq('id', id);
     if (error) console.error(error);
   };
   const placeOrder = async (orderData) => {
     const row = orderToRow({ ...orderData, id: 'ORD' + (500 + orders.length + 1) });
-    const { data, error } = await supabase.from('orders').insert(row).select().single();
+    const { data, error } = await supabase.from(tbl('orders')).insert(row).select().single();
     if (error) { console.error(error); alert('Order Save ஆகவில்லை: ' + error.message); return; }
     setOrders(prev => [rowToOrder(data), ...prev]);
   };
 
   const addDoctor = async (doc) => {
-    const { data, error } = await supabase.from('doctors').insert(doctorToRow(doc)).select().single();
+    const { data, error } = await supabase.from(tbl('doctors')).insert(doctorToRow(doc)).select().single();
     if (error) { console.error(error); alert('Doctor சேர்க்க முடியவில்லை: ' + error.message); return null; }
     const added = rowToDoctor(data);
     setDoctors(prev => [...prev, added]);
@@ -313,7 +345,7 @@ export default function App() {
   };
 
   const addCustomer = async (cust) => {
-    const { data, error } = await supabase.from('customers').insert(customerToRow(cust)).select().single();
+    const { data, error } = await supabase.from(tbl('customers')).insert(customerToRow(cust)).select().single();
     if (error) { console.error(error); alert('Customer சேர்க்க முடியவில்லை: ' + error.message); return null; }
     const added = rowToCustomer(data);
     setCustomers(prev => [...prev, added]);
@@ -321,19 +353,22 @@ export default function App() {
   };
 
   const addSupplier = async (sup) => {
-    const { data, error } = await supabase.from('suppliers').insert(supplierToRow(sup)).select().single();
+    const { data, error } = await supabase.from(tbl('suppliers')).insert(supplierToRow(sup)).select().single();
     if (error) { console.error(error); alert('Supplier சேர்க்க முடியவில்லை: ' + error.message); return null; }
     setSuppliers(prev => [...prev, rowToSupplier(data)]);
   };
 
   const updateCompanyProfile = async (profile) => {
+    profile = { ...companyProfile, ...profile };
     setCompanyProfile(profile);
-    const { error } = await supabase.from('company_profile').upsert({ id: 1, ...companyProfileToRow(profile) });
+    const { error } = MULTI_SHOP
+      ? await supabase.from(tbl('shops')).update(companyProfileToRow(profile, true)).eq('id', companyProfile.id)
+      : await supabase.from(tbl('company_profile')).upsert({ id: 1, ...companyProfileToRow(profile) });
     if (error) { console.error(error); alert('Profile Save ஆகவில்லை: ' + error.message); }
   };
 
   const addProduct = async (product) => {
-    const { data, error } = await supabase.from('stock').insert(product).select().single();
+    const { data, error } = await supabase.from(tbl('stock')).insert(product).select().single();
     if (error) { console.error(error); alert('Product சேர்க்க முடியவில்லை: ' + error.message); return null; }
     setStock(prev => [...prev, data]);
     return data;
@@ -341,13 +376,13 @@ export default function App() {
 
   const updateStockQty = async (id, newQty) => {
     setStock(prev => prev.map(s => s.id === id ? { ...s, qty: newQty } : s));
-    const { error } = await supabase.from('stock').update({ qty: newQty }).eq('id', id);
+    const { error } = await supabase.from(tbl('stock')).update({ qty: newQty }).eq('id', id);
     if (error) console.error(error);
   };
 
   const updateProduct = async (id, fields) => {
     setStock(prev => prev.map(s => s.id === id ? { ...s, ...fields } : s));
-    const { error } = await supabase.from('stock').update(fields).eq('id', id);
+    const { error } = await supabase.from(tbl('stock')).update(fields).eq('id', id);
     if (error) { console.error(error); alert('Product Update ஆகவில்லை: ' + error.message); }
   };
 
@@ -357,7 +392,7 @@ export default function App() {
   const submitWriteOff = async (product, qty, reason, purchaseDate, note) => {
     const newQty = Math.max(0, product.qty - qty);
     setStock(prev => prev.map(s => s.id === product.id ? { ...s, qty: newQty } : s));
-    const { error: stockErr } = await supabase.from('stock').update({ qty: newQty }).eq('id', product.id);
+    const { error: stockErr } = await supabase.from(tbl('stock')).update({ qty: newQty }).eq('id', product.id);
     if (stockErr) { console.error(stockErr); alert('Stock Update ஆகவில்லை: ' + stockErr.message); return; }
 
     const entry = {
@@ -365,19 +400,19 @@ export default function App() {
       purchaseDate: purchaseDate || '', note,
       purchaseValue: qty * product.rate, salesValueLost: qty * product.mrp,
     };
-    const { data, error } = await supabase.from('write_offs').insert(writeOffToRow(entry)).select().single();
+    const { data, error } = await supabase.from(tbl('write_offs')).insert(writeOffToRow(entry)).select().single();
     if (error) { console.error(error); alert('Write-off Save ஆகவில்லை: ' + error.message); return; }
     setWriteOffs(prev => [rowToWriteOff(data), ...prev]);
   };
 
   const updateProductImage = async (id, imageDataUrl) => {
     setStock(prev => prev.map(s => s.id === id ? { ...s, image: imageDataUrl } : s));
-    const { error } = await supabase.from('stock').update({ image: imageDataUrl }).eq('id', id);
+    const { error } = await supabase.from(tbl('stock')).update({ image: imageDataUrl }).eq('id', id);
     if (error) console.error(error);
   };
 
   const importExcelProducts = async (rows) => {
-    const { data, error } = await supabase.from('stock').insert(rows).select();
+    const { data, error } = await supabase.from(tbl('stock')).insert(rows).select();
     if (error) { console.error(error); alert('Excel Import முடியவில்லை: ' + error.message); return; }
     setStock(prev => [...prev, ...data]);
   };
@@ -400,10 +435,10 @@ export default function App() {
       if (stockItem) {
         const restoredQty = stockItem.qty + qtyDelta;
         setStock(prev => prev.map(s => s.id === oldItem.id ? { ...s, qty: restoredQty } : s));
-        await supabase.from('stock').update({ qty: restoredQty }).eq('id', oldItem.id);
+        await supabase.from(tbl('stock')).update({ qty: restoredQty }).eq('id', oldItem.id);
       }
     }
-    const { error } = await supabase.from('bills').update({ items: newItems, total: newTotal }).eq('id', billId);
+    const { error } = await supabase.from(tbl('bills')).update({ items: newItems, total: newTotal }).eq('id', billId);
     if (error) console.error(error);
   };
 
@@ -416,9 +451,9 @@ export default function App() {
       if (!stockItem) return null;
       const restoredQty = stockItem.qty + it.saleQty;
       setStock(prev => prev.map(s => s.id === it.id ? { ...s, qty: restoredQty } : s));
-      return supabase.from('stock').update({ qty: restoredQty }).eq('id', it.id);
+      return supabase.from(tbl('stock')).update({ qty: restoredQty }).eq('id', it.id);
     }));
-    const { error } = await supabase.from('bills').delete().eq('id', billId);
+    const { error } = await supabase.from(tbl('bills')).delete().eq('id', billId);
     if (error) console.error(error);
   };
 
@@ -426,11 +461,15 @@ export default function App() {
 
   if (session === undefined) return <SplashScreen text="ஏற்றுகிறது..." />;
   if (!session) return <LoginScreen />;
-  if (!role) return <PinGateScreen onUnlock={setRole} />;
+  if (MULTI_SHOP && dataError && !shopState) return <SplashScreen text={`Error: ${dataError}`} isError />;
+  if (MULTI_SHOP && shopState === undefined && !dataError) return <SplashScreen text="கடை விவரம் ஏற்றுகிறது..." />;
+  if (MULTI_SHOP && shopState === null && !dataError) return <ShopSetupWizard onDone={() => setShopReload(n => n + 1)} onSignOut={handleSignOut} />;
+  if (!role) return <PinGateScreen onUnlock={setRole} shopName={MULTI_SHOP ? companyProfile.name : null} onSignOut={handleSignOut} />;
   if (dataLoading) return <SplashScreen text="Data ஏற்றுகிறது..." />;
   if (dataError) return <SplashScreen text={`Error: ${dataError}`} isError />;
 
   return (
+    <ShopContext.Provider value={companyProfile}>
     <div style={{ minHeight: '100vh', background: C.cream, fontFamily: "'Poppins', system-ui, sans-serif", color: C.ink }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Baloo+2:wght@600;700;800&display=swap');
@@ -494,6 +533,7 @@ export default function App() {
       )}
       {showA4Print && <A4PrintModal bills={bills} stock={stock} purchases={purchases} onClose={() => setShowA4Print(false)} companyProfile={companyProfile} />}
     </div>
+    </ShopContext.Provider>
   );
 }
 
@@ -507,21 +547,38 @@ function SplashScreen({ text, isError }) {
   );
 }
 
-// ============ PIN GATE — Admin (1234, full access) vs Pharmacist (4321, no Reports) ============
-function PinGateScreen({ onUnlock }) {
+// ============ PIN GATE — Admin (full access) vs Pharmacist (no Reports) ============
+// Single-shop mode keeps the original fixed PINs. Multi-shop mode checks the
+// shop's own PINs on the server (5 wrong tries lock the screen for 15 minutes).
+function PinGateScreen({ onUnlock, shopName, onSignOut }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
+
+  const fail = (msg) => { setError(msg); setTimeout(() => setPin(''), 400); };
+
+  const checkPin = async (value) => {
+    if (!MULTI_SHOP) {
+      if (value === '1234') onUnlock('admin');
+      else if (value === '4321') onUnlock('pharmacist');
+      else fail('தவறான PIN — மீண்டும் முயற்சி பண்ணுங்க');
+      return;
+    }
+    setChecking(true);
+    const { data, error: rpcErr } = await supabase.rpc(tbl('verify_pin'), { p_pin: value });
+    setChecking(false);
+    if (rpcErr) { console.error(rpcErr); fail('Server-ஐ அணுக முடியவில்லை — Internet பார்த்து மீண்டும் முயற்சி பண்ணுங்க'); return; }
+    if (data === 'admin' || data === 'pharmacist') onUnlock(data);
+    else if (data === 'locked') fail('பல தவறான PIN — 15 நிமிடம் கழித்து முயற்சி பண்ணுங்க');
+    else fail('தவறான PIN — மீண்டும் முயற்சி பண்ணுங்க');
+  };
 
   const handleDigit = (d) => {
-    if (pin.length >= 4) return;
+    if (pin.length >= 4 || checking) return;
     const next = pin + d;
     setError('');
     setPin(next);
-    if (next.length === 4) {
-      if (next === '1234') onUnlock('admin');
-      else if (next === '4321') onUnlock('pharmacist');
-      else { setError('தவறான PIN — மீண்டும் முயற்சி பண்ணுங்க'); setTimeout(() => setPin(''), 400); }
-    }
+    if (next.length === 4) checkPin(next);
   };
   const handleBackspace = () => { setError(''); setPin(pin.slice(0, -1)); };
 
@@ -533,6 +590,7 @@ function PinGateScreen({ onUnlock }) {
         button:not(:disabled):active { transform: scale(0.96); }
       `}</style>
       <div style={{ width: '100%', maxWidth: 340, background: C.white, borderRadius: 24, padding: '32px 28px', boxShadow: '0 20px 60px rgba(0,0,0,0.35)', textAlign: 'center' }}>
+        {shopName && <div style={{ fontSize: 12.5, fontWeight: 700, color: C.indigo, marginBottom: 6 }}>{shopName}</div>}
         <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 18, fontWeight: 700, color: C.ink, marginBottom: 4 }}>PIN Enter பண்ணுங்க</div>
         <div style={{ color: C.grey, fontSize: 12, marginBottom: 20 }}>Admin அல்லது Pharmacist PIN Type பண்ணுங்க</div>
 
@@ -552,6 +610,9 @@ function PinGateScreen({ onUnlock }) {
           <button onClick={() => handleDigit('0')} style={{ padding: '16px 0', borderRadius: 14, border: `1.5px solid #EEF0F4`, background: C.cream, fontSize: 18, fontWeight: 700, color: C.ink, cursor: 'pointer' }}>0</button>
           <button onClick={handleBackspace} style={{ padding: '16px 0', borderRadius: 14, border: 'none', background: 'none', fontSize: 15, fontWeight: 700, color: C.grey, cursor: 'pointer' }}>⌫</button>
         </div>
+        {MULTI_SHOP && onSignOut && (
+          <button onClick={onSignOut} style={{ marginTop: 18, background: 'none', border: 'none', color: C.grey, fontSize: 12, cursor: 'pointer', textDecoration: 'underline' }}>வேறு Account-ல் Sign In</button>
+        )}
       </div>
     </div>
   );
@@ -745,6 +806,39 @@ function CompositionField({ value, onChange, productName, flex, placeholder }) {
 }
 
 // ============ COMPANY PROFILE EDIT ============
+// Admin changes the Admin or Pharmacist PIN (needs the current Admin PIN).
+function PinChangeBox() {
+  const [open, setOpen] = useState(false);
+  const [adminPin, setAdminPin] = useState('');
+  const [who, setWho] = useState('pharmacist');
+  const [newPin, setNewPin] = useState('');
+  const [msg, setMsg] = useState('');
+  const digits = (v) => v.replace(/[^0-9]/g, '').slice(0, 4);
+  const submit = async () => {
+    setMsg('');
+    const { data, error } = await supabase.rpc(tbl('change_pin'), { p_admin_pin: adminPin, p_role: who, p_new_pin: newPin });
+    if (error) { console.error(error); setMsg('Server-ஐ அணுக முடியவில்லை'); return; }
+    if (data) { setMsg('PIN மாற்றப்பட்டது'); setAdminPin(''); setNewPin(''); }
+    else setMsg('மாற்ற முடியவில்லை — Admin PIN சரியா, புது PIN மற்ற PIN-ஐ விட வேறா என்று பாருங்க');
+  };
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} style={{ width: '100%', background: C.lavender, color: C.indigo, border: 'none', borderRadius: 12, padding: 11, fontSize: 12.5, fontWeight: 700, cursor: 'pointer', marginBottom: 12 }}>PIN மாற்று</button>
+  );
+  return (
+    <div style={{ background: C.white, borderRadius: 14, padding: 12, marginBottom: 12, border: '1.5px solid #EEF0F4' }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+        {[['pharmacist', 'Pharmacist PIN'], ['admin', 'Admin PIN']].map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setWho(k)} style={{ flex: 1, padding: 8, borderRadius: 10, border: `1.5px solid ${who === k ? C.blue : '#EEF0F4'}`, background: who === k ? '#EFF4FE' : C.white, fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>{l}</button>
+        ))}
+      </div>
+      <FieldInput numeric label="இப்போதைய Admin PIN" value={adminPin} onChange={v => setAdminPin(digits(v))} placeholder="••••" />
+      <FieldInput numeric label="புது PIN (4 எண்)" value={newPin} onChange={v => setNewPin(digits(v))} placeholder="••••" />
+      {msg && <div style={{ fontSize: 11.5, color: C.indigo, marginBottom: 8 }}>{msg}</div>}
+      <button type="button" disabled={adminPin.length !== 4 || newPin.length !== 4} onClick={submit} style={{ width: '100%', background: adminPin.length === 4 && newPin.length === 4 ? C.indigo : '#C3C8D6', color: C.white, border: 'none', borderRadius: 10, padding: 10, fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}>PIN Save</button>
+    </div>
+  );
+}
+
 function CompanyProfileScreen({ profile, onSave, onBack }) {
   const [form, setForm] = useState({ ...profile });
   const [saved, setSaved] = useState(false);
@@ -776,11 +870,39 @@ function CompanyProfileScreen({ profile, onSave, onBack }) {
           <CameraCaptureModal title="Pharmacy Logo எடு" onCapture={(dataUrl) => { set('logo', dataUrl); setShowCamera(false); }} onClose={() => setShowCamera(false)} />
         )}
 
-        <FieldInput label="கடை பெயர் *" value={form.name} onChange={v => set('name', v)} placeholder="மணி பார்மசி" />
+        <FieldInput label="கடை பெயர் *" value={form.name} onChange={v => set('name', v)} placeholder="கடை பெயர்" />
         <FieldInput label="Tagline" value={form.tagline} onChange={v => set('tagline', v)} placeholder="உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு" />
         <FieldInput label="GSTIN" value={form.gstin} onChange={v => set('gstin', v)} placeholder="33ABCDE1234F1Z5" />
         <FieldInput label="முகவரி (Address)" value={form.address} onChange={v => set('address', v)} placeholder="ஊர், Landmark" />
-        <FieldInput label="Phone Number" value={form.phone} onChange={v => set('phone', v.replace(/[^0-9]/g, ''))} placeholder="8838314936" />
+        <FieldInput label="Phone Number" value={form.phone} onChange={v => set('phone', v.replace(/[^0-9]/g, ''))} placeholder="9876543210" />
+        {MULTI_SHOP && (
+          <>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <FieldInput flex label="ஊர் (Town)" value={form.town} onChange={v => set('town', v)} placeholder="ஊர்" />
+              <FieldInput flex label="Pincode" value={form.pincode} onChange={v => set('pincode', v.replace(/[^0-9]/g, '').slice(0, 6))} placeholder="632000" />
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <FieldInput flex label="மாவட்டம் (District)" value={form.district} onChange={v => set('district', v)} placeholder="மாவட்டம்" />
+              <FieldInput flex label="மாநிலம் (State)" value={form.state} onChange={v => set('state', v)} placeholder="Tamil Nadu" />
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 800, color: C.indigo, margin: '8px 0 10px' }}>Drug Licence & Pharmacist</div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <FieldInput flex label="DL No. (Form 20)" value={form.dlNo20} onChange={v => set('dlNo20', v)} placeholder="TN-XX-20-XXXX" />
+              <FieldInput flex label="DL No. (Form 21)" value={form.dlNo21} onChange={v => set('dlNo21', v)} placeholder="TN-XX-21-XXXX" />
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <FieldInput flex label="Pharmacist பெயர்" value={form.pharmacistName} onChange={v => set('pharmacistName', v)} placeholder="பெயர்" />
+              <FieldInput flex label="Pharmacist Reg. No." value={form.pharmacistRegNo} onChange={v => set('pharmacistRegNo', v)} placeholder="Reg. No." />
+            </div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Bill Paper (default)</div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              {[['thermal', 'Thermal Roll'], ['half', 'Half A4'], ['a4', 'A4']].map(([k, l]) => (
+                <button key={k} type="button" onClick={() => set('billPaper', k)} style={{ flex: 1, padding: '9px 4px', borderRadius: 10, border: `1.5px solid ${form.billPaper === k ? C.blue : '#EEF0F4'}`, background: form.billPaper === k ? '#EFF4FE' : C.white, fontSize: 11.5, fontWeight: 700, color: C.ink, cursor: 'pointer' }}>{l}</button>
+              ))}
+            </div>
+            <PinChangeBox />
+          </>
+        )}
 
         <button disabled={!form.name} onClick={handleSave} style={{ width: '100%', background: !form.name ? '#C3C8D6' : C.blue, color: C.white, border: 'none', borderRadius: 14, padding: '14px', fontSize: 14, fontWeight: 700, cursor: !form.name ? 'default' : 'pointer', marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           {saved ? <><Icon name="check" size={16} color={C.white} /> Save ஆனது!</> : 'Profile Save பண்ணு'}
@@ -2586,7 +2708,7 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
   const [printing, setPrinting] = useState(false);
   const [printed, setPrinted] = useState(false);
   const [printError, setPrintError] = useState('');
-  const [paperSize, setPaperSize] = useState('thermal'); // a4, half, thermal
+  const [paperSize, setPaperSize] = useState(['a4', 'half', 'thermal'].includes(companyProfile?.billPaper) ? companyProfile.billPaper : 'thermal'); // a4, half, thermal
   const PAPER_SIZES = [
     { key: 'a4', label: 'A4 Landscape', sub: '297 × 210mm' },
     { key: 'half', label: 'Half A4 (A5)', sub: '210 × 148mm' },
@@ -2602,7 +2724,7 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
     }
     setPrinting(true);
     try {
-      const payload = buildReceiptEscPos(bill);
+      const payload = buildReceiptEscPos(bill, companyProfile);
       if (printMode === 'bluetooth') await printViaBluetooth(payload);
       else await printViaUsb(payload);
       setPrinted(true);
@@ -2630,8 +2752,9 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
 
         {paperSize === 'thermal' ? (
           <div id="receipt-printable-area" style={{ background: C.white, borderRadius: 4, padding: '20px 18px', fontFamily: 'monospace', fontSize: 12, maxWidth: 280, margin: '0 auto 20px' }}>
-            <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13 }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
-            <div style={{ textAlign: 'center', fontSize: 9.5, color: '#888' }}>{companyProfile?.tagline || 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'}</div>
+            <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 13 }}>{companyProfile?.name || 'Pharmacy'}</div>
+            {companyProfile?.tagline && <div style={{ textAlign: 'center', fontSize: 9.5, color: '#888' }}>{companyProfile.tagline}</div>}
+            {shopHeaderLines(companyProfile).map((line, i) => <div key={i} style={{ textAlign: 'center', fontSize: 9.5, color: '#666' }}>{line}</div>)}
             <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
             <div>Bill: {bill.id} · {bill.date}</div>
             {bill.customerName && <div>Customer: {bill.customerName}{bill.customerAge ? ` (${bill.customerAge} yrs)` : ''}</div>}
@@ -2645,13 +2768,14 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>SGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
             <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}><span>TOTAL</span><span>₹{bill.total.toFixed(2)}</span></div>
+            {companyProfile?.pharmacistName && <div style={{ fontSize: 10, color: '#666', marginTop: 6 }}>Pharmacist: {companyProfile.pharmacistName}</div>}
           </div>
         ) : (
           <div id="receipt-printable-area" style={{ background: C.white, borderRadius: 8, padding: paperSize === 'half' ? '18px 20px' : '24px 28px', margin: '0 auto 20px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)', fontFamily: "'Poppins', sans-serif" }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${C.indigo}`, paddingBottom: 10, marginBottom: 14 }}>
               <div>
-                <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: paperSize === 'half' ? 15 : 18, fontWeight: 700, color: C.indigo }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
-                <div style={{ fontSize: 10, color: C.grey }}>{companyProfile?.address || ''}{companyProfile?.gstin ? ` · GST: ${companyProfile.gstin}` : ''}</div>
+                <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: paperSize === 'half' ? 15 : 18, fontWeight: 700, color: C.indigo }}>{companyProfile?.name || 'Pharmacy'}</div>
+                <div style={{ fontSize: 10, color: C.grey }}>{shopHeaderLines(companyProfile).join(' · ')}</div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontSize: 12.5, fontWeight: 700, color: C.ink }}>Bill: {bill.id}</div>
@@ -2860,9 +2984,10 @@ function ProductDetailScreen({ product, onBack, onPlaceOrder }) {
 }
 
 function ProductShareModal({ product, onClose }) {
+  const shop = useContext(ShopContext);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState('');
-  const shareText = `${product.name} — ₹${product.mrp}\nமணி பார்மசி-ல் இருந்து நேரடியாக Order பண்ணுங்க! இந்த Product Photo-வுடன் இந்த Message-ஐ Send பண்ணுங்க.`;
+  const shareText = `${product.name} — ₹${product.mrp}\n${shop.name || 'எங்கள் கடை'}-ல் இருந்து நேரடியாக Order பண்ணுங்க! இந்த Product Photo-வுடன் இந்த Message-ஐ Send பண்ணுங்க.`;
 
   const handleCopy = async () => {
     setCopyError('');
@@ -2898,13 +3023,14 @@ function ProductShareModal({ product, onClose }) {
 }
 
 function OrderPaymentModal({ product, onClose, onPlaced }) {
+  const shop = useContext(ShopContext);
   const [step, setStep] = useState('details'); // details, paying
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [delivery, setDelivery] = useState('pickup');
   const [paymentMethod, setPaymentMethod] = useState('upi'); // upi, cod
   const deliveryOptions = [
-    { id: 'pickup', icon: 'store', label: 'கடையில் நேரில் வந்து வாங்கிக்கொள்ள', sub: 'மணி பார்மசி-க்கு நேரடியாக வாருங்க' },
+    { id: 'pickup', icon: 'store', label: 'கடையில் நேரில் வந்து வாங்கிக்கொள்ள', sub: `${shop.name || 'கடை'}-க்கு நேரடியாக வாருங்க` },
     { id: 'courier', icon: 'truck', label: 'Courier மூலம்', sub: 'உங்க முகவரிக்கு அனுப்பப்படும்' },
     { id: 'bus', icon: 'bus', label: 'ஊருக்கு செல்லும் பஸ் மூலம்', sub: 'Bus Stand-ல் Driver-இடம் வாங்கிக்கொள்ளலாம்' },
     { id: 'known', icon: 'handshake', label: 'தெரிந்தவர் மூலம்', sub: 'உங்க பரிச்சயமானவர் வந்து வாங்கிக்கொள்வார்' },
@@ -3142,7 +3268,7 @@ function A4PrintModal({ bills, stock, purchases, onClose, companyProfile }) {
           <div style={{ background: '#E9EBEF', padding: 24 }}>
             {isThermal ? (
               <div style={{ background: C.white, width: 300, margin: '0 auto', padding: '20px 16px', fontFamily: 'monospace', fontSize: 11, boxShadow: '0 4px 20px rgba(0,0,0,0.12)' }}>
-                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 12.5 }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
+                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 12.5 }}>{companyProfile?.name || 'Pharmacy'}</div>
                 <div style={{ textAlign: 'center', fontSize: 9.5, color: '#888' }}>
                   {mode === 'bill' && `Bill ${selectedBill?.id || ''} · ${selectedBill?.customerName || 'Walk-in'}`}
                   {mode === 'date' && `${dateFrom}${dateTo !== dateFrom ? ' to ' + dateTo : ''}${includeSales && includePurchase ? ' (Sales+Purchase)' : includePurchase ? ' (Purchase)' : ' (Sales)'}`}
@@ -3178,8 +3304,8 @@ function A4PrintModal({ bills, stock, purchases, onClose, companyProfile }) {
               <div id="a4-printable-report" style={{ background: C.white, aspectRatio: printSize === 'half' ? '210/148' : printSize === 'a4portrait' ? '210/297' : '297/210', width: '100%', padding: printSize === 'half' ? '20px 26px' : '28px 36px', boxShadow: '0 4px 20px rgba(0,0,0,0.12)', fontFamily: "'Poppins', sans-serif" }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: `3px solid ${C.indigo}`, paddingBottom: 12, marginBottom: 16 }}>
                   <div>
-                    <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: printSize === 'half' ? 17 : 22, fontWeight: 700, color: C.indigo }}>{companyProfile?.name || 'மணி பார்மசி'}</div>
-                    <div style={{ fontSize: 10.5, color: C.grey }}>{companyProfile?.address || 'ஜமுனாமரத்தூர், இந்தியன் வங்கி எதிரில்'}{companyProfile?.gstin ? ` · GST: ${companyProfile.gstin}` : ''}</div>
+                    <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: printSize === 'half' ? 17 : 22, fontWeight: 700, color: C.indigo }}>{companyProfile?.name || 'Pharmacy'}</div>
+                    <div style={{ fontSize: 10.5, color: C.grey }}>{shopHeaderLines(companyProfile).join(' · ')}</div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: printSize === 'half' ? 13 : 15, fontWeight: 700, color: C.ink }}>

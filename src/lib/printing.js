@@ -43,19 +43,35 @@ function priceLine(label, amount) {
   return `${label}${' '.repeat(padding)}${right}\n`;
 }
 
-export function buildReceiptEscPos(bill) {
+// Header lines come from the shop's own profile, so every shop prints its own
+// name, address, phone, GSTIN and Drug Licence numbers.
+export function shopHeaderLines(profile = {}) {
+  const lines = [];
+  const place = [profile.address, profile.town, profile.pincode].filter(Boolean).join(', ');
+  if (place) lines.push(place);
+  if (profile.phone) lines.push(`Ph: ${profile.phone}`);
+  if (profile.gstin) lines.push(`GSTIN: ${profile.gstin}`);
+  const dl = [profile.dlNo20, profile.dlNo21].filter(Boolean).join(' / ');
+  if (dl) lines.push(`DL No: ${dl}`);
+  return lines;
+}
+
+export function buildReceiptEscPos(bill, profile = {}) {
   const divider = '-'.repeat(LINE_WIDTH) + '\n';
   const parts = [
     CMD.init,
     CMD.alignCenter,
     CMD.boldOn,
-    bytes('மணி பார்மசி\n'),
+    bytes(`${profile.name || 'Pharmacy'}\n`),
     CMD.boldOff,
-    bytes('உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு\n'),
+  ];
+  if (profile.tagline) parts.push(bytes(`${profile.tagline}\n`));
+  shopHeaderLines(profile).forEach((line) => parts.push(bytes(`${line}\n`)));
+  parts.push(
     bytes(divider),
     CMD.alignLeft,
     bytes(`Bill: ${bill.id}   ${bill.date}\n`),
-  ];
+  );
   if (bill.customerName) {
     parts.push(bytes(`Customer: ${bill.customerName}${bill.customerAge ? ` (${bill.customerAge}y)` : ''}\n`));
   }
@@ -71,6 +87,7 @@ export function buildReceiptEscPos(bill) {
   parts.push(bytes(priceLine('SGST', gst)));
   parts.push(bytes(divider));
   parts.push(CMD.boldOn, bytes(priceLine('TOTAL', bill.total)), CMD.boldOff);
+  if (profile.pharmacistName) parts.push(bytes(`Pharmacist: ${profile.pharmacistName}\n`));
   parts.push(CMD.feed(3), CMD.cut);
   return concatBytes(parts);
 }

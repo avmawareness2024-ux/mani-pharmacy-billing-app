@@ -110,16 +110,30 @@ export function supplierToRow(s) {
 
 export function rowToCompanyProfile(row) {
   return {
+    id: row.id ?? null,
     name: row.name,
     tagline: row.tagline || '',
     gstin: row.gstin || '',
     address: row.address || '',
     phone: row.phone || '',
     logo: row.logo || null,
+    // Multi-shop fields (absent in the single-shop company_profile table)
+    town: row.town || '',
+    district: row.district || '',
+    state: row.state || '',
+    pincode: row.pincode || '',
+    email: row.email || '',
+    dlNo20: row.dl_no_20 || '',
+    dlNo21: row.dl_no_21 || '',
+    pharmacistName: row.pharmacist_name || '',
+    pharmacistRegNo: row.pharmacist_reg_no || '',
+    language: row.language || 'ta-en',
+    billPaper: row.bill_paper || 'thermal',
+    billPrefix: row.bill_prefix || 'MP',
   };
 }
-export function companyProfileToRow(p) {
-  return {
+export function companyProfileToRow(p, multiShop = false) {
+  const row = {
     name: p.name,
     tagline: p.tagline || null,
     gstin: p.gstin || null,
@@ -128,6 +142,22 @@ export function companyProfileToRow(p) {
     logo: p.logo || null,
     updated_at: new Date().toISOString(),
   };
+  if (multiShop) {
+    Object.assign(row, {
+      town: p.town || null,
+      district: p.district || null,
+      state: p.state || null,
+      pincode: p.pincode || null,
+      email: p.email || null,
+      dl_no_20: p.dlNo20 || null,
+      dl_no_21: p.dlNo21 || null,
+      pharmacist_name: p.pharmacistName || null,
+      pharmacist_reg_no: p.pharmacistRegNo || null,
+      language: p.language || 'ta-en',
+      bill_paper: p.billPaper || 'thermal',
+    });
+  }
+  return row;
 }
 
 export function rowToWriteOff(row) {
