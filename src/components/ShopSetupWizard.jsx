@@ -63,8 +63,8 @@ function Choice({ selected, onClick, label, sub, disabled, badge }) {
   );
 }
 
-export default function ShopSetupWizard({ onDone, onSignOut }) {
-  const [step, setStep] = useState(0);
+export default function ShopSetupWizard({ onDone, onSignOut, initialStep = 0 }) {
+  const [step, setStep] = useState(initialStep);
   const [f, setF] = useState({
     name: '', tagline: '', address: '', town: '', district: '', state: 'Tamil Nadu', pincode: '', phone: '', email: '', logo: null,
     dlNo20: '', dlNo21: '', gstin: '', pharmacistName: '', pharmacistRegNo: '',
