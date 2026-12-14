@@ -67,6 +67,11 @@ export default function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  // Browser tab title follows the shop's own name in multi-shop mode.
+  useEffect(() => {
+    if (MULTI_SHOP) document.title = companyProfile.name || 'Pharmacy Billing';
+  }, [companyProfile.name]);
+
   // ---- multi-shop: does this login have a shop yet? ----
   useEffect(() => {
     if (!MULTI_SHOP || !session) return;
