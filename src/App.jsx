@@ -255,7 +255,8 @@ export default function App() {
   const nextBillId = () => {
     const prefix = MULTI_SHOP ? (companyProfile.billPrefix || 'B') : 'MP';
     const used = bills.map(b => String(b.id)).filter(id => id.startsWith(prefix)).map(id => parseInt(id.slice(prefix.length), 10)).filter(n => !isNaN(n));
-    return prefix + (Math.max(1000, ...used) + 1);
+    // Numbers start at 001 (MP001, MP002 ... MP999, MP1000).
+    return prefix + String(Math.max(0, ...used) + 1).padStart(3, '0');
   };
 
   const finalizeBill = async () => {
