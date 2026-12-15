@@ -12,7 +12,7 @@ import ShopSetupWizard from './components/ShopSetupWizard.jsx';
 import ReportsCenter from './components/ReportsCenter.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
 import { buildReceiptEscPos, buildPlainTextEscPos, shopHeaderLines, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
-import { lookupComposition } from './lib/ai.js';
+import { lookupComposition, readBillPhoto } from './lib/ai.js';
 
 // The current shop's profile, for screens deep in the tree (share text, order page).
 const ShopContext = createContext({});
@@ -1078,6 +1078,40 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
     { key: Date.now(), name: '', matchedId: null, qty: '', rate: '', mrp: '', category: 'Other', gst: '5', schedule: 'None', batch: '', expiry: '', pack: '', hsn: '', mfr: '', composition: '', rack: '' },
   ]);
   const [submitting, setSubmitting] = useState(false);
+  // AI reading of the bill photo: idle | reading | done | error code
+  const [aiState, setAiState] = useState(photo ? 'reading' : 'idle');
+
+  useEffect(() => {
+    if (!photo) return;
+    let cancelled = false;
+    (async () => {
+      const { result, error } = await readBillPhoto(photo);
+      if (cancelled) return;
+      if (error || !result) { setAiState(error || 'ai_failed'); return; }
+      if (!result.is_bill || !(result.items || []).length) { setAiState('not_bill'); return; }
+      const sup = result.supplier || {};
+      const norm = (v) => String(v || '').trim().toLowerCase();
+      const known = suppliers.find(x => (sup.gstin && norm(x.gstin) === norm(sup.gstin)) || (sup.name && norm(x.name) === norm(sup.name)));
+      if (known) setSupplierId(String(known.id));
+      else if (sup.name) { setSupplierId('new'); setNewSupplier({ name: sup.name || '', gstin: sup.gstin || '', address: sup.address || '', phone: sup.phone || '' }); }
+      if (sup.invoice_no) setInvoiceNo(sup.invoice_no);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(sup.invoice_date || '')) setInvoiceDate(sup.invoice_date);
+      const num = (v) => (Number(v) > 0 ? String(v) : '');
+      setLineItems(result.items.filter(it => (it.name || '').trim()).map((it, i) => {
+        const matched = stock.find(st => norm(st.name) === norm(it.name));
+        return {
+          key: Date.now() + i, name: it.name.trim(), matchedId: matched ? matched.id : null,
+          qty: num((Number(it.qty) || 0) + (Number(it.free_qty) || 0)), rate: num(it.rate), mrp: num(it.mrp) || (matched ? String(matched.mrp) : ''),
+          category: matched?.category || 'Other', gst: num(it.gst) || '5', schedule: matched?.schedule || 'None',
+          batch: it.batch || '', expiry: /^\d{4}-\d{2}-\d{2}$/.test(it.expiry || '') ? it.expiry : '', pack: it.pack || '', hsn: it.hsn || '',
+          mfr: it.mfr || '', composition: matched?.composition || '', rack: matched?.rack || '', fromAi: true,
+        };
+      }));
+      setAiState('done');
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photo]);
 
   const selectedSupplier = suppliers.find(s => String(s.id) === supplierId);
   const supplierValid = supplierId === 'new' ? !!newSupplier.name : !!selectedSupplier;
@@ -1120,6 +1154,21 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
           <div onClick={() => setPhotoBig(b => !b)} style={{ marginBottom: 14, cursor: 'zoom-in' }}>
             <img src={photo} alt="Bill photo" style={{ width: '100%', maxHeight: photoBig ? 'none' : 220, objectFit: 'contain', borderRadius: 12, background: '#F4F5F8' }} />
             <div style={{ fontSize: 10.5, color: C.grey, marginTop: 4 }}>Bill photo · {photoBig ? 'சிறிதாக்க' : 'பெரிதாக்க'} தொடுங்க</div>
+          </div>
+        )}
+        {photo && aiState !== 'idle' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 12, padding: '10px 12px', marginBottom: 14, fontSize: 12, lineHeight: 1.5,
+            background: aiState === 'done' ? C.mint : aiState === 'reading' ? '#EFF4FE' : '#FFF4E5', color: C.ink }}>
+            {aiState === 'reading' && <span style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid #C9D6F5', borderTopColor: C.blue, animation: 'spin 0.8s linear infinite', flexShrink: 0 }} />}
+            <span>{{
+              reading: 'AI Bill-ஐ படிக்குது… (10-20 வினாடி)',
+              done: 'AI நிரப்பியிருக்கு. ஒவ்வொரு வரியையும் Bill-ஓட ஒப்பிட்டு சரிபார்த்துட்டு Save பண்ணுங்க.',
+              not_bill: 'இது Purchase Bill மாதிரி தெரியல. தெளிவான photo எடுங்க, இல்லைன்னா கீழே Manual-ஆ போடுங்க.',
+              no_key: 'AI இன்னும் இணைக்கப்படல (Gemini key சேர்க்கணும்). இப்போதைக்கு கீழே Manual-ஆ போடுங்க.',
+              busy: 'AI இப்போ busy. கொஞ்ச நேரம் கழிச்சு மீண்டும் photo எடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
+              network: 'Internet பிரச்சனை. Manual-ஆ போடுங்க அல்லது மீண்டும் முயற்சி பண்ணுங்க.',
+            }[aiState] || 'AI படிக்க முடியல. கீழே Manual-ஆ போடுங்க.'}</span>
+            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
           </div>
         )}
 
