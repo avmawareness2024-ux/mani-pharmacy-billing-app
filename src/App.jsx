@@ -347,7 +347,8 @@ export default function App() {
     if (error) console.error(error);
   };
   const placeOrder = async (orderData) => {
-    const row = orderToRow({ ...orderData, id: 'ORD' + (500 + orders.length + 1) });
+    const nums = orders.map(o => parseInt(String(o.id).replace(/^ORD/, ''), 10)).filter(n => !isNaN(n));
+    const row = orderToRow({ ...orderData, id: 'ORD' + (Math.max(500, ...nums) + 1) });
     const { data, error } = await supabase.from(tbl('orders')).insert(row).select().single();
     if (error) { console.error(error); alert('Order Save ஆகவில்லை: ' + error.message); return; }
     setOrders(prev => [rowToOrder(data), ...prev]);
@@ -3099,7 +3100,7 @@ function CatalogueScreen({ stock, onToggleCatalogue, onUpdateImage, onBack, onOp
       } />
       <div style={{ padding: 16 }}>
         <div style={{ background: C.lavender, borderRadius: 14, padding: '12px 14px', marginBottom: 16, fontSize: 12, color: '#4A4560', lineHeight: 1.6 }}>
-          💡 இந்த Products-ஐ Customer-கள் WhatsApp Link மூலம் பார்த்து, Payment பண்ணி Order பண்ணலாம்.
+          💡 Product-ஐ தொட்டு WhatsApp-ல share பண்ணலாம். Customer phone-ல order சொன்னா, அதே Product-ல "Order பதிவு பண்ணு" அழுத்தி இங்கே பதிவு பண்ணுங்க.
         </div>
 
         {catalogueItems.length === 0 && (
@@ -3137,6 +3138,11 @@ function CatalogueScreen({ stock, onToggleCatalogue, onUpdateImage, onBack, onOp
           <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, maxHeight: '80vh', overflowY: 'auto', padding: 20 }}>
             <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
             <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>Catalogue Products Select பண்ணுங்க</div>
+            {stock.length === 0 && (
+              <div style={{ textAlign: 'center', color: C.grey, fontSize: 12.5, padding: '18px 8px', lineHeight: 1.6 }}>
+                Stock-ல் இன்னும் Products இல்லை. முதலில் Purchase அல்லது Stock-ல் Products சேருங்க, அப்புறம் இங்கே தேர்ந்தெடுக்கலாம்.
+              </div>
+            )}
             {stock.map(item => (
               <div key={item.id} onClick={() => onToggleCatalogue(item.id)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12, background: item.catalogue ? C.mint : '#F7F7F9', marginBottom: 8, cursor: 'pointer' }}>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
@@ -3182,7 +3188,7 @@ function ProductDetailScreen({ product, onBack, onPlaceOrder }) {
         </div>
 
         <button onClick={() => setShowOrder(true)} style={{ width: '100%', background: `linear-gradient(135deg, ${C.gold}, ${C.orange})`, color: C.indigoDeep, border: 'none', borderRadius: 16, padding: '16px', fontSize: 15, fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-          <Icon name="qr" size={18} color={C.indigoDeep} /> Order பண்ணி Payment செய்யவும்
+          <Icon name="plus" size={18} color={C.indigoDeep} /> Customer Order பதிவு பண்ணு
         </button>
       </div>
 
@@ -3254,10 +3260,8 @@ function OrderPaymentModal({ product, onClose, onPlaced }) {
       onPlaced({ productName: product.name, customerName: name, phone, amount: product.mrp, delivery, paymentMethod: 'cod', status: 'pending-cod', date: new Date().toLocaleDateString('ta-IN') });
       return;
     }
-    setStep('paying');
-    setTimeout(() => {
-      onPlaced({ productName: product.name, customerName: name, phone, amount: product.mrp, delivery, paymentMethod: 'upi', status: 'paid', date: new Date().toLocaleDateString('ta-IN') });
-    }, 1800);
+    // No payment happens in the app: the order waits until the shop sees the money and marks it done.
+    onPlaced({ productName: product.name, customerName: name, phone, amount: product.mrp, delivery, paymentMethod: 'upi', status: 'pending-upi', date: new Date().toLocaleDateString('ta-IN') });
   };
 
   return (
@@ -3270,7 +3274,7 @@ function OrderPaymentModal({ product, onClose, onPlaced }) {
             <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{product.name}</div>
             <div style={{ fontSize: 20, fontWeight: 800, color: C.indigo, marginBottom: 18, fontFamily: "'Baloo 2', sans-serif" }}>₹{product.mrp}</div>
 
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 6 }}>உங்கள் பெயர்</div>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Customer பெயர்</div>
             <input value={name} onChange={e => setName(e.target.value)} placeholder="பெயர்"
               style={{ width: '100%', boxSizing: 'border-box', padding: '11px 14px', borderRadius: 12, border: `1.5px solid #EEF0F4`, fontSize: 13, marginBottom: 12 }} />
 
@@ -3293,11 +3297,11 @@ function OrderPaymentModal({ product, onClose, onPlaced }) {
               ))}
             </div>
 
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 8 }}>Payment Method</div>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: C.grey, marginBottom: 8 }}>பணம் எப்படி வரும்?</div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
               <button onClick={() => setPaymentMethod('upi')} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '12px', borderRadius: 14, border: `1.5px solid ${paymentMethod === 'upi' ? C.green : '#EEF0F4'}`, background: paymentMethod === 'upi' ? C.mint : C.white, cursor: 'pointer' }}>
                 <Icon name="qr" size={16} color={paymentMethod === 'upi' ? C.green : C.grey} />
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: paymentMethod === 'upi' ? C.green : C.grey }}>UPI Payment</span>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: paymentMethod === 'upi' ? C.green : C.grey }}>UPI-ல் அனுப்புவார்</span>
               </button>
               <button onClick={() => setPaymentMethod('cod')} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '12px', borderRadius: 14, border: `1.5px solid ${paymentMethod === 'cod' ? C.orange : '#EEF0F4'}`, background: paymentMethod === 'cod' ? '#FEF3E0' : C.white, cursor: 'pointer' }}>
                 <Icon name="money" size={16} color={paymentMethod === 'cod' ? C.orange : C.grey} />
@@ -3306,7 +3310,7 @@ function OrderPaymentModal({ product, onClose, onPlaced }) {
             </div>
 
             <button disabled={!name || !phone} onClick={handlePay} style={{ width: '100%', background: (!name || !phone) ? '#C3C8D6' : (paymentMethod === 'cod' ? C.orange : C.green), color: C.white, border: 'none', borderRadius: 16, padding: '15px', fontSize: 15, fontWeight: 800, cursor: (!name || !phone) ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-              {paymentMethod === 'cod' ? <><Icon name="handshake" size={17} color={C.white} /> Order Confirm பண்ணு (COD)</> : <><Icon name="qr" size={17} color={C.white} /> UPI-ல் Payment பண்ணு</>}
+              {paymentMethod === 'cod' ? <><Icon name="handshake" size={17} color={C.white} /> Order Confirm பண்ணு (COD)</> : <><Icon name="check" size={17} color={C.white} /> Order பதிவு பண்ணு (UPI)</>}
             </button>
             <button onClick={onClose} style={{ width: '100%', background: 'none', border: 'none', color: C.grey, fontSize: 13, padding: '14px 0 4px', cursor: 'pointer' }}>Cancel</button>
           </>
@@ -3335,8 +3339,8 @@ function OrderSuccessModal({ onClose }) {
         <div style={{ width: 70, height: 70, borderRadius: '50%', background: C.mint, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 18px' }}>
           <Icon name="check" size={32} color={C.green} />
         </div>
-        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 17, fontWeight: 700, marginBottom: 6 }}>Order & Payment வெற்றி!</div>
-        <div style={{ fontSize: 12.5, color: C.grey, marginBottom: 22 }}>Owner Dashboard-ல் இந்த Order காட்டும். Delivery Method-படி பொருள் தயார் செய்யப்படும்.</div>
+        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 17, fontWeight: 700, marginBottom: 6 }}>Order பதிவாச்சு</div>
+        <div style={{ fontSize: 12.5, color: C.grey, marginBottom: 22, lineHeight: 1.6 }}>Online Orders-ல இது காட்டும். பணம் உங்க account-க்கு வந்ததை சரிபார்த்து, பொருள் கொடுத்ததும் "Mark Done" அழுத்துங்க.</div>
         <button onClick={onClose} style={{ width: '100%', background: C.blue, color: C.white, border: 'none', borderRadius: 14, padding: 14, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>சரி</button>
       </div>
     </div>
@@ -3365,6 +3369,8 @@ function OrdersScreen({ orders, onMarkFulfilled, onBack }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
               {o.status === 'pending-cod' ? (
                 <span style={{ fontSize: 10, fontWeight: 700, color: C.orange, background: '#FEF3E0', padding: '3px 8px', borderRadius: 20 }}>💵 Cash on Delivery — Pending</span>
+              ) : o.status === 'pending-upi' ? (
+                <span style={{ fontSize: 10, fontWeight: 700, color: C.orange, background: '#FEF3E0', padding: '3px 8px', borderRadius: 20 }}>UPI பணம் வரணும் — சரிபாருங்க</span>
               ) : (
                 <span style={{ fontSize: 10, fontWeight: 700, color: C.green, background: C.mint, padding: '3px 8px', borderRadius: 20 }}>✓ UPI Payment Received</span>
               )}
@@ -3375,7 +3381,7 @@ function OrdersScreen({ orders, onMarkFulfilled, onBack }) {
             </div>
             {o.status !== 'fulfilled' && (
               <button onClick={() => onMarkFulfilled(o.id)} style={{ marginTop: 10, width: '100%', background: C.blue, color: C.white, border: 'none', borderRadius: 12, padding: '9px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
-                {o.status === 'pending-cod' ? 'பணம் + பொருள் கொடுத்தாச்சு — Mark Done' : 'பொருள் கொடுத்தாச்சு — Mark Done'}
+                {o.status === 'pending-cod' || o.status === 'pending-upi' ? 'பணம் வந்தாச்சு, பொருள் கொடுத்தாச்சு — Mark Done' : 'பொருள் கொடுத்தாச்சு — Mark Done'}
               </button>
             )}
           </div>
