@@ -138,6 +138,13 @@ export default function App() {
     return () => { cancelled = true; };
   }, [session, MULTI_SHOP ? shopState?.id : null]);
 
+  // Postgres rejects '' for a date column, so blank dates are saved as null.
+  const fixDates = (row) => {
+    const out = { ...row };
+    ['expiry', 'reminder_date', 'purchase_date'].forEach(k => { if (k in out && !out[k]) out[k] = null; });
+    return out;
+  };
+
   const simulateScan = (photoDataUrl) => {
     setScannedPhoto(photoDataUrl || null);
     setScanState('scanning');
@@ -197,7 +204,7 @@ export default function App() {
       }
     }
 
-    await Promise.all(updates.map(u => supabase.from(tbl('stock')).update(u.fields).eq('id', u.id)));
+    await Promise.all(updates.map(u => supabase.from(tbl('stock')).update(fixDates(u.fields)).eq('id', u.id)));
     setStock(prev => prev.map(s => {
       const u = updates.find(x => x.id === s.id);
       return u ? { ...s, ...u.fields } : s;
@@ -315,7 +322,7 @@ export default function App() {
     if (reorderList.find(r => r.productId === item.id)) return;
     const entry = { productId: item.id, name: item.name, currentQty: item.qty, orderQty: item.qty || 1, supplier: '', reminderDate: '' };
     setReorderList(prev => [...prev, entry]);
-    const { error } = await supabase.from(tbl('reorder_list')).insert(reorderToRow(entry));
+    const { error } = await supabase.from(tbl('reorder_list')).insert(fixDates(reorderToRow(entry)));
     if (error) console.error(error);
   };
   const removeFromReorder = async (productId) => {
@@ -325,7 +332,7 @@ export default function App() {
   };
   const updateReorder = async (productId, patch) => {
     setReorderList(prev => prev.map(r => r.productId === productId ? { ...r, ...patch } : r));
-    const { error } = await supabase.from(tbl('reorder_list')).update(reorderToRow(patch)).eq('product_id', productId);
+    const { error } = await supabase.from(tbl('reorder_list')).update(fixDates(reorderToRow(patch))).eq('product_id', productId);
     if (error) console.error(error);
   };
 
@@ -373,7 +380,7 @@ export default function App() {
   };
 
   const addProduct = async (product) => {
-    const { data, error } = await supabase.from(tbl('stock')).insert(product).select().single();
+    const { data, error } = await supabase.from(tbl('stock')).insert(fixDates(product)).select().single();
     if (error) { console.error(error); alert('Product சேர்க்க முடியவில்லை: ' + error.message); return null; }
     setStock(prev => [...prev, data]);
     return data;
@@ -386,6 +393,7 @@ export default function App() {
   };
 
   const updateProduct = async (id, fields) => {
+    fields = fixDates(fields);
     setStock(prev => prev.map(s => s.id === id ? { ...s, ...fields } : s));
     const { error } = await supabase.from(tbl('stock')).update(fields).eq('id', id);
     if (error) { console.error(error); alert('Product Update ஆகவில்லை: ' + error.message); }
@@ -417,7 +425,7 @@ export default function App() {
   };
 
   const importExcelProducts = async (rows) => {
-    const { data, error } = await supabase.from(tbl('stock')).insert(rows).select();
+    const { data, error } = await supabase.from(tbl('stock')).insert(rows.map(fixDates)).select();
     if (error) { console.error(error); alert('Excel Import முடியவில்லை: ' + error.message); return; }
     setStock(prev => [...prev, ...data]);
   };
@@ -922,11 +930,20 @@ function CompanyProfileScreen({ profile, onSave, onBack }) {
 function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto, onScan, onConfirm, onBack, stock, suppliers, onSubmitManualPurchase }) {
   const [showCamera, setShowCamera] = useState(false);
   const [showManualEntry, setShowManualEntry] = useState(false);
+  // Multi-shop: reading the bill photo automatically isn't built yet, so the
+  // photo is kept on screen and the items are typed in manual entry.
+  const [billPhoto, setBillPhoto] = useState(null);
 
   return (
     <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream }}>
       <TopBar title="Purchase Bill Photo" onBack={onBack} />
       <div style={{ padding: 20 }}>
+        {MULTI_SHOP && billPhoto && (
+          <div style={{ background: C.white, borderRadius: 14, padding: 10, marginBottom: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.06)' }}>
+            <img src={billPhoto} alt="Bill" style={{ width: '100%', borderRadius: 10, maxHeight: 260, objectFit: 'contain', background: '#F4F5F8' }} />
+            <div style={{ fontSize: 11.5, color: C.grey, marginTop: 8, lineHeight: 1.5 }}>Photo-வை பார்த்து Items-ஐ Manual Entry-ல போடுங்க. Photo-வை தானா படிக்கிற வசதி விரைவில் வரும்.</div>
+          </div>
+        )}
         {scanState === 'idle' && (
           <>
             <div onClick={() => setShowCamera(true)} style={{ border: `2.5px dashed ${C.blue}55`, borderRadius: 20, padding: '54px 24px', textAlign: 'center', cursor: 'pointer', background: '#EFF4FE', marginBottom: 14 }}>
@@ -962,13 +979,17 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
         {showCamera && (
           <CameraCaptureModal
             title="Purchase Bill Photo எடு"
-            onCapture={(dataUrl) => { setShowCamera(false); onScan(dataUrl); }}
+            onCapture={(dataUrl) => {
+              setShowCamera(false);
+              if (MULTI_SHOP) { setBillPhoto(dataUrl); setShowManualEntry(true); }
+              else onScan(dataUrl);
+            }}
             onClose={() => setShowCamera(false)}
           />
         )}
 
         {showManualEntry && (
-          <ManualPurchaseEntryModal stock={stock} suppliers={suppliers}
+          <ManualPurchaseEntryModal photo={billPhoto} stock={stock} suppliers={suppliers}
             onSubmit={async (supplier, lineItems) => { await onSubmitManualPurchase(supplier, lineItems); setShowManualEntry(false); }}
             onClose={() => setShowManualEntry(false)} />
         )}
@@ -1042,7 +1063,8 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
 }
 
 // ============ MANUAL PURCHASE ENTRY (no photo — type everything directly) ============
-function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose }) {
+function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }) {
+  const [photoBig, setPhotoBig] = useState(false);
   const [supplierId, setSupplierId] = useState('new');
   const [newSupplier, setNewSupplier] = useState({ name: '', gstin: '', address: '', phone: '' });
   const [invoiceNo, setInvoiceNo] = useState('');
@@ -1089,6 +1111,12 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose }) {
       <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', padding: 20 }}>
         <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
         <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>மேனுவலாக Purchase Entry</div>
+        {photo && (
+          <div onClick={() => setPhotoBig(b => !b)} style={{ marginBottom: 14, cursor: 'zoom-in' }}>
+            <img src={photo} alt="Bill photo" style={{ width: '100%', maxHeight: photoBig ? 'none' : 220, objectFit: 'contain', borderRadius: 12, background: '#F4F5F8' }} />
+            <div style={{ fontSize: 10.5, color: C.grey, marginTop: 4 }}>Bill photo · {photoBig ? 'சிறிதாக்க' : 'பெரிதாக்க'} தொடுங்க</div>
+          </div>
+        )}
 
         <div style={{ fontSize: 11, fontWeight: 700, color: C.grey, marginBottom: 6 }}>Supplier</div>
         <select value={supplierId} onChange={e => setSupplierId(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, marginBottom: 10, background: C.white }}>

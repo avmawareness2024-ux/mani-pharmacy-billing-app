@@ -10,13 +10,18 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(true);
   const [capturedUrl, setCapturedUrl] = useState(null);
+  // Laptops often list a phone-link or virtual camera first, which shows only a
+  // placeholder picture. Let the user switch cameras, and remember the choice.
+  const [devices, setDevices] = useState([]);
+  const [deviceId, setDeviceId] = useState(() => { try { return localStorage.getItem('cameraDeviceId') || ''; } catch { return ''; } });
 
   const stopStream = () => {
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
   };
 
-  const startCamera = async () => {
+  const startCamera = async (wantedId = deviceId) => {
+    stopStream();
     setStarting(true);
     setError('');
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -25,13 +30,28 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      const video = wantedId ? { deviceId: { exact: wantedId } } : { facingMode: 'environment' };
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      } catch (firstErr) {
+        if (!wantedId) throw firstErr;
+        // Saved camera is gone (unplugged): fall back to the default one.
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        try { localStorage.removeItem('cameraDeviceId'); } catch { /* ignore */ }
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
       setStarting(false);
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        setDevices(all.filter(d => d.kind === 'videoinput'));
+        const activeId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+        if (activeId) setDeviceId(activeId);
+      } catch { /* device list is optional */ }
     } catch (err) {
       setStarting(false);
       setError(err.name === 'NotAllowedError'
@@ -55,6 +75,15 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
     canvas.getContext('2d').drawImage(video, 0, 0);
     setCapturedUrl(canvas.toDataURL('image/jpeg', 0.85));
     stopStream();
+  };
+
+  const switchCamera = () => {
+    if (devices.length < 2) return;
+    const idx = devices.findIndex(d => d.deviceId === deviceId);
+    const next = devices[(idx + 1) % devices.length];
+    setDeviceId(next.deviceId);
+    try { localStorage.setItem('cameraDeviceId', next.deviceId); } catch { /* ignore */ }
+    startCamera(next.deviceId);
   };
 
   const retake = () => {
@@ -114,6 +143,14 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
             </button>
           </div>
           <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, marginTop: 10 }}>Gallery · Capture · Close</div>
+          {devices.length > 1 && (
+            <button onClick={switchCamera} style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8, background: C.white, color: C.ink, border: 'none', borderRadius: 22, padding: '10px 18px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}>
+              <Icon name="camera" size={15} color={C.indigo} /> Camera மாற்று ({devices.findIndex(d => d.deviceId === deviceId) + 1}/{devices.length})
+            </button>
+          )}
+          <div style={{ color: 'rgba(255,255,255,0.75)', fontSize: 11.5, marginTop: 12, maxWidth: 340, textAlign: 'center', lineHeight: 1.6 }}>
+            படம் வரலையா? {devices.length > 1 ? '"Camera மாற்று" அழுத்துங்க, அல்லது ' : ''}இடது பக்க Gallery button-ல ஏற்கனவே எடுத்த photo-வை choose பண்ணுங்க.
+          </div>
         </>
       )}
 
