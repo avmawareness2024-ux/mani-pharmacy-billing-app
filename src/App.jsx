@@ -942,7 +942,7 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
     <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream }}>
       <TopBar title="Purchase Bill Photo" onBack={onBack} />
       <div style={{ padding: 20 }}>
-        {MULTI_SHOP && billPhoto && (
+        {billPhoto && (
           <div style={{ background: C.white, borderRadius: 14, padding: 10, marginBottom: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.06)' }}>
             <img src={billPhoto} alt="Bill" style={{ width: '100%', borderRadius: 10, maxHeight: 260, objectFit: 'contain', background: '#F4F5F8' }} />
             <div style={{ fontSize: 11.5, color: C.grey, marginTop: 8, lineHeight: 1.5 }}>Photo-வை பார்த்து Items-ஐ Manual Entry-ல போடுங்க. Photo-வை தானா படிக்கிற வசதி விரைவில் வரும்.</div>
@@ -985,8 +985,9 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
             title="Purchase Bill Photo எடு"
             onCapture={(dataUrl) => {
               setShowCamera(false);
-              if (MULTI_SHOP) { setBillPhoto(dataUrl); setShowManualEntry(true); }
-              else onScan(dataUrl);
+              // Reading the bill photo automatically isn't built yet: keep the
+              // photo on screen and type the items in manual entry.
+              setBillPhoto(dataUrl); setShowManualEntry(true);
             }}
             onClose={() => setShowCamera(false)}
           />
