@@ -236,7 +236,7 @@ export default function ShopSetupWizard({ onDone, onSignOut, initialStep = 0 }) 
             <div style={{ marginTop: 10 }}>
               <Field required label="Bill எண் முன்னெழுத்து" value={f.billPrefix}
                 onChange={v => setF(prev => ({ ...prev, billPrefix: v.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 4), prefixTouched: true }))}
-                placeholder="உதா: SBM" hint={`முதல் Bill எண்: ${f.billPrefix || 'B'}1001`} error={tried && !f.billPrefix} />
+                placeholder="உதா: SBM" hint={`முதல் Bill எண்: ${f.billPrefix || 'B'}001`} error={tried && !f.billPrefix} />
             </div>
           </>
         )}
@@ -271,7 +271,7 @@ export default function ShopSetupWizard({ onDone, onSignOut, initialStep = 0 }) 
               ['Pharmacist', f.pharmacistName + (f.pharmacistRegNo ? ` (${f.pharmacistRegNo})` : '')],
               ['மொழி', LANGUAGES.find(l => l.key === f.language)?.label],
               ['Bill Paper', PAPERS.find(p => p.key === f.billPaper)?.label],
-              ['முதல் Bill எண்', `${f.billPrefix}1001`],
+              ['முதல் Bill எண்', `${f.billPrefix}001`],
               ['Doctors', f.doctors.filter(d => d.name.trim()).map(d => d.name.trim()).join(', ') || 'Walk-in Customer மட்டும்'],
               ['PIN', 'Admin, Pharmacist இரண்டும் set ஆச்சு'],
             ].map(([k, v]) => (
