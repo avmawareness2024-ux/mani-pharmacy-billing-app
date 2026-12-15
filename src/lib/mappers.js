@@ -6,6 +6,7 @@ export function rowToBill(row) {
   return {
     id: row.id,
     date: row.bill_date,
+    createdAt: row.created_at || '',
     dateISO: row.created_at ? row.created_at.split('T')[0] : '',
     time: row.bill_time,
     doctor: row.doctor,
@@ -23,6 +24,7 @@ export function rowToPurchase(row) {
     items: row.items || [],
     total: Number(row.total),
     date: row.purchase_date,
+    createdAt: row.created_at || '',
     dateISO: row.created_at ? row.created_at.split('T')[0] : '',
   };
 }
@@ -56,7 +58,7 @@ export function orderToRow(o) {
 }
 
 export function rowToManualSale(row) {
-  return { id: row.id, date: row.sale_date, amount: Number(row.amount), note: row.note || '' };
+  return { id: row.id, date: row.sale_date, amount: Number(row.amount), note: row.note || '', createdAt: row.created_at || '' };
 }
 
 export function manualSaleToRow(m) {

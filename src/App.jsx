@@ -9,6 +9,7 @@ import {
 } from './lib/mappers.js';
 import LoginScreen from './components/LoginScreen.jsx';
 import ShopSetupWizard from './components/ShopSetupWizard.jsx';
+import ReportsCenter from './components/ReportsCenter.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
 import { buildReceiptEscPos, buildPlainTextEscPos, shopHeaderLines, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
 import { lookupComposition } from './lib/ai.js';
@@ -530,8 +531,11 @@ export default function App() {
         <ProductDetailScreen product={catalogueProduct} onBack={() => setScreen('catalogue')} onPlaceOrder={placeOrder} />
       )}
       {screen === 'orders' && <OrdersScreen orders={orders} onMarkFulfilled={markOrderFulfilled} onBack={() => setScreen('home')} />}
+      {screen === 'reports-center' && (role === 'admin' ? (
+        <ReportsCenter bills={bills} purchases={purchases} stock={stock} customers={customers} manualSales={manualSales} companyProfile={companyProfile} onBack={() => setScreen('reports')} />
+      ) : null)}
       {screen === 'reports' && (role === 'admin' ? (
-        <ReportsScreen bills={bills} stock={stock} expenses={expenses} onAddExpense={addExpense} onRemoveExpense={removeExpense} manualSales={manualSales} addManualSale={addManualSale} removeManualSale={removeManualSale} onBack={() => setScreen('home')} onOpenA4={() => setShowA4Print(true)} deleteBill={deleteBill} updateBillItemQty={updateBillItemQty} purchases={purchases} companyProfile={companyProfile} />
+        <ReportsScreen bills={bills} stock={stock} expenses={expenses} onAddExpense={addExpense} onRemoveExpense={removeExpense} manualSales={manualSales} addManualSale={addManualSale} removeManualSale={removeManualSale} onBack={() => setScreen('home')} onOpenA4={() => setShowA4Print(true)} onOpenReports={() => setScreen('reports-center')} deleteBill={deleteBill} updateBillItemQty={updateBillItemQty} purchases={purchases} companyProfile={companyProfile} />
       ) : (
         <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 32, textAlign: 'center' }}>
           <Icon name="alert" size={36} color={C.coral} />
@@ -2372,7 +2376,7 @@ function ReorderCartModal({ reorderList, updateReorder, removeFromReorder, suppl
 }
 
 // ============ REPORTS + PROFIT/LOSS DASHBOARD (with expenses) ============
-function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, manualSales, addManualSale, removeManualSale, onBack, onOpenA4, deleteBill, updateBillItemQty, purchases, companyProfile }) {
+function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, manualSales, addManualSale, removeManualSale, onBack, onOpenA4, onOpenReports, deleteBill, updateBillItemQty, purchases, companyProfile }) {
   const [editBillTarget, setEditBillTarget] = useState(null);
   const [showExpenseForm, setShowExpenseForm] = useState(false);
   const [showShare, setShowShare] = useState(false);
@@ -2397,8 +2401,12 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
   const netProfit = grossProfit - dailyExpenseTotal;
   const netMarginPct = totalSales > 0 ? (netProfit / totalSales * 100) : 0;
 
-  // Mock 7-day trend for visual "ups & downs" — anchored to today's real net profit
-  const trend = [62, 74, 55, 88, 70, 95, Math.max(20, Math.round(netProfit))];
+  // Real sales for the last 7 days (today last)
+  const trend = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() - (6 - i));
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return bills.filter(b => { const t = b.createdAt ? new Date(b.createdAt) : null; if (!t) return b.dateISO === day; return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}` === day; }).reduce((s, b) => s + b.total, 0);
+  });
   const trendMax = Math.max(...trend, 1);
 
   const addExpense = (exp) => { onAddExpense(exp); setShowExpenseForm(false); };
@@ -2412,6 +2420,14 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
         </button>
       } />
       <div style={{ padding: 16 }}>
+        <button onClick={onOpenReports} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, background: C.white, border: `1.5px solid ${C.blue}44`, borderRadius: 16, padding: '13px 14px', marginBottom: 14, cursor: 'pointer', textAlign: 'left', boxShadow: '0 4px 14px rgba(66,133,241,0.12)' }}>
+          <div style={{ width: 40, height: 40, borderRadius: 12, background: '#EFF4FE', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="calendar" size={18} color={C.blue} /></div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 14, fontWeight: 800, color: C.ink }}>எல்லா Reports-உம் (தேதி வாரியாக)</div>
+            <div style={{ fontSize: 11, color: C.grey }}>Sales, Purchase, Customer, Stock, Schedule · Dashboard · Excel / PDF</div>
+          </div>
+          <Icon name="arrow" size={16} color={C.blue} />
+        </button>
 
         {/* Net Profit hero card with mini trend */}
         <div style={{ background: `linear-gradient(135deg, ${C.indigo}, ${C.indigoDeep})`, borderRadius: 20, padding: 20, marginBottom: 14, position: 'relative', overflow: 'hidden' }}>
