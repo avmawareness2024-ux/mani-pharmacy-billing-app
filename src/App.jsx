@@ -1180,6 +1180,7 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
               no_key: 'AI இன்னும் இணைக்கப்படல (Gemini key சேர்க்கணும்). இப்போதைக்கு கீழே Manual-ஆ போடுங்க.',
               busy: 'AI இப்போ busy. கொஞ்ச நேரம் கழிச்சு மீண்டும் photo எடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
               network: 'Internet பிரச்சனை. Manual-ஆ போடுங்க அல்லது மீண்டும் முயற்சி பண்ணுங்க.',
+              key_or_request: 'Gemini key சரியா இல்லை போல. Supabase-ல GEMINI_API_KEY-ஐ சரிபாருங்க. இப்போதைக்கு Manual-ஆ போடுங்க.',
               too_big: 'File ரொம்ப பெருசு (6 MB-க்கு மேல). சின்ன PDF அல்லது photo கொடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
             }[aiState] || 'AI படிக்க முடியல. கீழே Manual-ஆ போடுங்க.'}</span>
             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>

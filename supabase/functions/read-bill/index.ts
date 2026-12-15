@@ -74,7 +74,10 @@ Deno.serve(async (req) => {
 
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) return json({ error: 'no_key' });
-  const model = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+  // Google retires models for new keys, so try a short list in order and move on
+  // when one is not available (404). GEMINI_MODEL, if set, is tried first.
+  const models = [Deno.env.get('GEMINI_MODEL'), 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite']
+    .filter((v, i, a): v is string => !!v && a.indexOf(v) === i);
 
   let image = '';
   try { ({ image } = await req.json()); } catch { return json({ error: 'bad_request' }, 400); }
@@ -82,21 +85,34 @@ Deno.serve(async (req) => {
   if (!m) return json({ error: 'bad_image' }, 400);
   if (m[2].length > 8_000_000) return json({ error: 'too_big' }, 413);
 
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: m[1], data: m[2] } }, { text: PROMPT }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
-    }),
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: m[1], data: m[2] } }, { text: PROMPT }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA },
   });
+  let res: Response | null = null;
+  let used = '';
+  for (const model of models) {
+    used = model;
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body,
+    });
+    if (res.status !== 404) break;
+    console.error('gemini model not available', model);
+    await res.body?.cancel();
+  }
+  if (!res || res.status === 404) return json({ error: 'ai_failed' });
+  console.log('gemini model', used, res.status);
   if (res.status === 429) return json({ error: 'busy' });
   if (!res.ok) {
     console.error('gemini', res.status, (await res.text()).slice(0, 500));
     return json({ error: res.status === 400 || res.status === 403 ? 'key_or_request' : 'ai_failed' });
   }
   const out = await res.json();
-  const text = out?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '';
+  const text = out?.candidates?.[0]?.content?.parts
+    ?.filter((p: { thought?: boolean }) => !p.thought)
+    .map((p: { text?: string }) => p.text || '').join('') || '';
   try {
     return json({ result: JSON.parse(text) });
   } catch {
