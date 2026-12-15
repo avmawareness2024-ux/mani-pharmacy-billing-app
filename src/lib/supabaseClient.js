@@ -9,6 +9,10 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
+// A password-reset email link lands here with type=recovery in the URL;
+// note it before the client reads and clears the URL.
+export const OPENED_FROM_RECOVERY_LINK = typeof window !== 'undefined' && /type=recovery/.test(window.location.hash + window.location.search);
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 // Multi-shop (subscription) mode. Off by default, so the single-shop

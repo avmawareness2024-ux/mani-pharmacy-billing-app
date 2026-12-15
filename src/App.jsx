@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useContext, createContext } from 'react';
 import * as XLSX from 'xlsx';
 import { C, CATEGORY_COLORS, SCHEDULE_INFO, ALL_CATEGORIES, Icon } from './lib/constants.jsx';
-import { supabase, tbl, MULTI_SHOP } from './lib/supabaseClient.js';
+import { supabase, tbl, MULTI_SHOP, OPENED_FROM_RECOVERY_LINK } from './lib/supabaseClient.js';
 import {
   rowToBill, rowToPurchase, rowToOrder, orderToRow, rowToManualSale, manualSaleToRow, rowToReorder, reorderToRow,
   rowToDoctor, doctorToRow, rowToCustomer, customerToRow, rowToSupplier, supplierToRow, rowToCompanyProfile, companyProfileToRow,
   rowToWriteOff, writeOffToRow,
 } from './lib/mappers.js';
-import LoginScreen from './components/LoginScreen.jsx';
+import LoginScreen, { NewPasswordScreen } from './components/LoginScreen.jsx';
 import ShopSetupWizard from './components/ShopSetupWizard.jsx';
 import ReportsCenter from './components/ReportsCenter.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
@@ -59,9 +59,12 @@ export default function App() {
   const [writeOffs, setWriteOffs] = useState([]);
 
   // ---- auth ----
+  // Opened from a password-reset email: ask for a new password first.
+  const [recovering, setRecovering] = useState(OPENED_FROM_RECOVERY_LINK);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true);
       setSession(newSession);
       if (!newSession) setRole(null);
     });
@@ -476,6 +479,7 @@ export default function App() {
 
   if (session === undefined) return <SplashScreen text="ஏற்றுகிறது..." />;
   if (!session) return <LoginScreen />;
+  if (recovering) return <NewPasswordScreen onDone={() => setRecovering(false)} />;
   if (MULTI_SHOP && dataError && !shopState) return <SplashScreen text={`Error: ${dataError}`} isError />;
   if (MULTI_SHOP && shopState === undefined && !dataError) return <SplashScreen text="கடை விவரம் ஏற்றுகிறது..." />;
   if (MULTI_SHOP && shopState === null && !dataError) return <ShopSetupWizard onDone={() => setShopReload(n => n + 1)} onSignOut={handleSignOut} />;
