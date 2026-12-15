@@ -2,7 +2,7 @@
 // returns the supplier, invoice and line items as JSON for the purchase form.
 // The Gemini key is a Supabase Edge Function secret (GEMINI_API_KEY) that the
 // shop owner adds in the Supabase dashboard; it never reaches the browser.
-// Only signed-in users can call this function (JWT verification on).
+// Only signed-in users can call this function (JWT verification on, plus a user check).
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -64,6 +64,13 @@ Read every product line and the supplier header exactly as printed. Rules:
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
+
+  // The gateway accepts the public anon key too, so check for a real signed-in user.
+  const auth = req.headers.get('Authorization') || '';
+  const userRes = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/user`, {
+    headers: { Authorization: auth, apikey: Deno.env.get('SUPABASE_ANON_KEY') || '' },
+  }).catch(() => null);
+  if (!userRes || !userRes.ok) return json({ error: 'not_signed_in' }, 401);
 
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) return json({ error: 'no_key' });
