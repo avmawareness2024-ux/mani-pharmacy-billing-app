@@ -115,7 +115,7 @@ Deno.serve(async (req) => {
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) return json({ error: 'no_key' });
   // Google retires models for new keys, so try a short list in order and move on
-  // when one is not available (404). GEMINI_MODEL, if set, is tried first.
+  // when one is not available (404) or overloaded (503). GEMINI_MODEL, if set, is tried first.
   const models = [Deno.env.get('GEMINI_MODEL'), 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite']
     .filter((v, i, a): v is string => !!v && a.indexOf(v) === i);
 
@@ -157,11 +157,14 @@ Deno.serve(async (req) => {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body,
     });
-    if (res.status !== 404) break;
-    console.error('gemini model not available', model);
+    // 404: model retired for this key; 503: model overloaded. Try the next one.
+    if (res.status !== 404 && res.status !== 503) break;
+    console.error('gemini model not available', model, res.status);
     await res.body?.cancel();
   }
-  if (!res || res.status === 404) return json({ error: 'ai_failed' });
+  if (!res) return json({ error: 'ai_failed' });
+  if (res.status === 503) return json({ error: 'busy' });
+  if (res.status === 404) return json({ error: 'ai_failed' });
   console.log('gemini model', used, res.status);
   if (res.status === 429) return json({ error: 'busy' });
   if (!res.ok) {
