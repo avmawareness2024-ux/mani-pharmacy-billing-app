@@ -31,6 +31,7 @@ export const doctors = ['Dr. Krishnan MBBS', 'Dr. Selvi', 'Walk-in Customer'];
 
 export const Icon = ({ name, size = 20, color = 'currentColor' }) => {
   const icons = {
+    phone: <path d="M6.6 3.5l2.6.4 1.2 3.6-1.8 1.4a11 11 0 005.5 5.5l1.4-1.8 3.6 1.2.4 2.6c-.2 1.3-1.3 2.1-2.6 2.1C10 18.5 5.5 14 5.5 6.1c0-1.3.8-2.4 2.1-2.6z" fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round"/>,
     camera: <path d="M4 8h3l2-2h6l2 2h3v11H4V8z M12 12a3 3 0 100 6 3 3 0 000-6z" fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round"/>,
     bill: <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z M8 8h8M8 12h8M8 16h5" fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round"/>,
     box: <path d="M3 8l9-5 9 5-9 5-9-5z M3 8v9l9 5 9-5V8 M12 13v9" fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round"/>,

@@ -46,6 +46,7 @@ export default function App() {
   const [companyProfile, setCompanyProfile] = useState({ name: MULTI_SHOP ? '' : 'மணி பார்மசி', tagline: MULTI_SHOP ? '' : 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு', gstin: '', address: '', phone: '', logo: null });
   const [customerName, setCustomerName] = useState('');
   const [customerAge, setCustomerAge] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [printMode, setPrintMode] = useState('bluetooth');
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [lastBill, setLastBill] = useState(null);
@@ -270,6 +271,7 @@ export default function App() {
       doctor: selectedDoctor,
       customer_name: customerName.trim(),
       customer_age: customerAge.trim(),
+      customer_phone: customerPhone.trim() || null,
       items: cart,
       total: cartTotal,
     };
@@ -287,8 +289,14 @@ export default function App() {
     setLastBill(bill);
     setStock(prev => prev.map(s => { const sold = cart.find(c => c.id === s.id); return sold ? { ...s, qty: s.qty - sold.saleQty } : s; }));
     setCart([]);
+    // A new customer with a phone number is saved, so next time typing the number or name finds them.
+    const phone = customerPhone.trim();
+    if (phone && customerName.trim() && !customers.some(c => (c.phone || '') === phone)) {
+      addCustomer({ name: customerName.trim(), age: customerAge.trim(), phone });
+    }
     setCustomerName('');
     setCustomerAge('');
+    setCustomerPhone('');
     setShowPrintPreview(true);
   };
 
@@ -522,7 +530,7 @@ export default function App() {
           doctors={doctors} onAddDoctor={addDoctor} selectedDoctor={selectedDoctor} setSelectedDoctor={setSelectedDoctor}
           customers={customers} onAddCustomer={addCustomer}
           customerName={customerName} setCustomerName={setCustomerName}
-          customerAge={customerAge} setCustomerAge={setCustomerAge} cartTotal={cartTotal}
+          customerAge={customerAge} setCustomerAge={setCustomerAge} customerPhone={customerPhone} setCustomerPhone={setCustomerPhone} cartTotal={cartTotal}
           finalizeBill={finalizeBill} onBack={() => setScreen('home')}
           rxWarning={rxWarning} setRxWarning={setRxWarning} confirmRxAndAdd={confirmRxAndAdd}
           onOpenPrescriptionBill={() => setScreen('prescription-bill')} onAddProduct={addProduct} />
@@ -1410,7 +1418,7 @@ function AddedSuccessScreen({ count, onDone }) {
 }
 
 // ============ BILLING ============
-function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, doctors, onAddDoctor, selectedDoctor, setSelectedDoctor, customers, onAddCustomer, customerName, setCustomerName, customerAge, setCustomerAge, cartTotal, finalizeBill, onBack, rxWarning, setRxWarning, confirmRxAndAdd, onOpenPrescriptionBill, onAddProduct }) {
+function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, doctors, onAddDoctor, selectedDoctor, setSelectedDoctor, customers, onAddCustomer, customerName, setCustomerName, customerAge, setCustomerAge, customerPhone = '', setCustomerPhone = () => {}, cartTotal, finalizeBill, onBack, rxWarning, setRxWarning, confirmRxAndAdd, onOpenPrescriptionBill, onAddProduct }) {
   const [search, setSearch] = useState('');
   const [showCustomerSuggest, setShowCustomerSuggest] = useState(false);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
@@ -1424,14 +1432,20 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
     setShowQuickAdd(false);
   };
 
-  const customerSuggestions = customerName.trim().length > 0
-    ? customers.filter(c => c.name.toLowerCase().includes(customerName.trim().toLowerCase()))
-    : [];
+  // Suggest earlier customers while typing the phone number or the name, showing both,
+  // so two people with the same name can be told apart.
+  const [suggestFrom, setSuggestFrom] = useState('name'); // name | phone
+  const phoneQ = customerPhone.replace(/[^0-9]/g, '');
+  const nameQ = customerName.trim().toLowerCase();
+  const customerSuggestions = (suggestFrom === 'phone'
+    ? (phoneQ.length >= 3 ? customers.filter(c => String(c.phone || '').replace(/[^0-9]/g, '').includes(phoneQ)) : [])
+    : (nameQ ? customers.filter(c => c.name.toLowerCase().includes(nameQ) || String(c.phone || '').includes(nameQ)) : [])
+  ).slice(0, 8);
 
-  const pickCustomer = (c) => { setCustomerName(c.name); setCustomerAge(c.age || ''); setShowCustomerSuggest(false); };
+  const pickCustomer = (c) => { setCustomerName(c.name); setCustomerAge(c.age || ''); setCustomerPhone(c.phone || ''); setShowCustomerSuggest(false); };
   const addNewCustomer = async (c) => {
     const added = await onAddCustomer(c);
-    if (added) { setCustomerName(added.name); setCustomerAge(added.age || ''); }
+    if (added) { setCustomerName(added.name); setCustomerAge(added.age || ''); setCustomerPhone(added.phone || ''); }
     setShowAddCustomer(false);
   };
   const addNewDoctor = async (d) => {
@@ -1456,11 +1470,19 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
         </button>
 
         <div style={{ position: 'relative', marginBottom: showCustomerSuggest && customerSuggestions.length ? 0 : 10 }}>
+          <div style={{ position: 'relative', marginBottom: 10 }}>
+            <div style={{ position: 'absolute', left: 14, top: 13 }}><Icon name="phone" size={15} color={C.grey} /></div>
+            <input value={customerPhone} inputMode="numeric" maxLength={10}
+              onChange={e => { setCustomerPhone(e.target.value.replace(/[^0-9]/g, '')); setSuggestFrom('phone'); setShowCustomerSuggest(true); }}
+              onFocus={() => { setSuggestFrom('phone'); setShowCustomerSuggest(true); }}
+              placeholder="Phone Number (பழைய Customer தானா வரும்)"
+              style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px 12px 38px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white, fontWeight: 600, color: C.ink, letterSpacing: 0.5 }} />
+          </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <div style={{ flex: 2, position: 'relative' }}>
               <input value={customerName}
-                onChange={e => { setCustomerName(e.target.value); setShowCustomerSuggest(true); }}
-                onFocus={() => setShowCustomerSuggest(true)}
+                onChange={e => { setCustomerName(e.target.value); setSuggestFrom('name'); setShowCustomerSuggest(true); }}
+                onFocus={() => { setSuggestFrom('name'); setShowCustomerSuggest(true); }}
                 placeholder="Customer பெயர் (உதா: ராமு)"
                 style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white, fontWeight: 600, color: C.ink }} />
             </div>
@@ -1473,7 +1495,7 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
               {customerSuggestions.map(c => (
                 <button key={c.id} onClick={() => pickCustomer(c)} style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', border: 'none', borderBottom: '1px solid #F5F2E8', background: C.white, cursor: 'pointer', textAlign: 'left' }}>
                   <span style={{ fontSize: 12.5, fontWeight: 600 }}>{c.name} {c.age && `(${c.age})`}</span>
-                  <span style={{ fontSize: 10.5, color: C.grey }}>{c.phone}</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: C.indigo, letterSpacing: 0.5 }}>{c.phone || 'Phone இல்லை'}</span>
                 </button>
               ))}
             </div>

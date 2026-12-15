@@ -12,6 +12,7 @@ export function rowToBill(row) {
     doctor: row.doctor,
     customerName: row.customer_name || '',
     customerAge: row.customer_age || '',
+    customerPhone: row.customer_phone || '',
     items: row.items || [],
     total: Number(row.total),
   };
