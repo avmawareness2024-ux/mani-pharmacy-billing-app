@@ -1,12 +1,24 @@
 import { supabase } from './supabaseClient.js';
 
+import { ALL_CATEGORIES } from './constants.jsx';
+
+// Keep only values the app knows; anything else becomes empty so the form keeps its default.
+export function cleanDrugInfo(r = {}) {
+  const category = ALL_CATEGORIES.includes(r.category) ? r.category : '';
+  const schedule = ['None', 'H', 'H1', 'X'].includes(r.schedule) ? r.schedule : '';
+  return { composition: String(r.composition || '').trim(), category, schedule };
+}
+
+// Composition, category and schedule for a product name (Gemini, on the server).
+export async function lookupProduct(productName) {
+  const { data, error } = await supabase.functions.invoke('read-bill', { body: { kind: 'lookup', name: productName } });
+  if (error) throw new Error('Internet பிரச்சனை — மீண்டும் முயற்சி பண்ணுங்க');
+  if (data?.error) throw new Error(data.error === 'busy' ? 'AI இப்போ busy — கொஞ்ச நேரம் கழிச்சு' : 'AI Lookup தோல்வி — நேரடியா Type பண்ணுங்க');
+  return cleanDrugInfo(data?.result);
+}
+
 export async function lookupComposition(productName) {
-  const { data, error } = await supabase.functions.invoke('lookup-composition', {
-    body: { productName },
-  });
-  if (error) throw error;
-  if (data?.error) throw new Error(data.error);
-  return data?.composition || '';
+  return (await lookupProduct(productName)).composition;
 }
 
 export const isPdfDataUrl = (u) => typeof u === 'string' && u.startsWith('data:application/pdf');
@@ -43,7 +55,16 @@ export async function readBillPhoto(dataUrl) {
   // A PDF bill is sent as it is; only photos are shrunk.
   const image = isPdfDataUrl(dataUrl) ? dataUrl : await shrinkImage(dataUrl);
   if (image.length > 8_000_000) return { error: 'too_big' };
-  const { data, error } = await supabase.functions.invoke('read-bill', { body: { image } });
+  const { data, error } = await supabase.functions.invoke('read-bill', { body: { kind: 'bill', image } });
+  if (error) return { error: 'network' };
+  return data || { error: 'ai_failed' };
+}
+
+// Reads 1 to 3 photos of one product pack (name, batch, expiry, MRP, composition...).
+export async function readProductPhotos(dataUrls) {
+  const images = await Promise.all(dataUrls.slice(0, 3).map(u => shrinkImage(u, 1600, 0.8)));
+  if (images.reduce((n, u) => n + u.length, 0) > 8_000_000) return { error: 'too_big' };
+  const { data, error } = await supabase.functions.invoke('read-bill', { body: { kind: 'product', images } });
   if (error) return { error: 'network' };
   return data || { error: 'ai_failed' };
 }

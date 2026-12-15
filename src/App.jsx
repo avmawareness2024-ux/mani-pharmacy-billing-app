@@ -12,7 +12,7 @@ import ShopSetupWizard from './components/ShopSetupWizard.jsx';
 import ReportsCenter from './components/ReportsCenter.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
 import { buildReceiptEscPos, buildPlainTextEscPos, shopHeaderLines, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
-import { lookupComposition, readBillPhoto, isPdfDataUrl, openPdfDataUrl } from './lib/ai.js';
+import { lookupProduct, readBillPhoto, readProductPhotos, cleanDrugInfo, isPdfDataUrl, openPdfDataUrl } from './lib/ai.js';
 
 // The current shop's profile, for screens deep in the tree (share text, order page).
 const ShopContext = createContext({});
@@ -485,6 +485,10 @@ export default function App() {
   return (
     <ShopContext.Provider value={companyProfile}>
     <div style={{ minHeight: '100vh', background: C.cream, fontFamily: "'Poppins', system-ui, sans-serif", color: C.ink }}>
+      {/* Compositions already saved, offered while typing a composition anywhere */}
+      <datalist id="composition-list">
+        {[...new Set(stock.map(s => (s.composition || '').trim()).filter(Boolean))].sort().map(c => <option key={c} value={c} />)}
+      </datalist>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Baloo+2:wght@600;700;800&display=swap');
         * { box-sizing: border-box; }
@@ -784,10 +788,24 @@ function FieldInput({ label, value, onChange, placeholder, flex, numeric }) {
   );
 }
 
-// Composition field with an "AI-ல் தேடு" button — calls the lookup-composition
-// Supabase Edge Function, which needs an ANTHROPIC_API_KEY project secret set
-// by the pharmacy owner (no key of ours is shipped client-side).
-function CompositionField({ value, onChange, productName, flex, placeholder }) {
+// Composition field: suggests compositions already saved while typing, and an
+// "AI-ல் தேடு" button that asks Gemini (read-bill function, kind 'lookup') for
+// the composition, category and schedule. onLookup receives all three.
+// Search a medicine by brand name or by composition, so every brand with the
+// same composition shows up. Spaces and punctuation are ignored ("para 650"
+// finds "PARACETAMOL 650"); brand-name matches come first.
+const squash = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9\u0B80-\u0BFF]+/g, '');
+function matchStock(list, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return list;
+  const words = q.split(/\s+/).map(squash).filter(Boolean);
+  const hits = (text) => { const t = squash(text); return words.every(w => t.includes(w)); };
+  const byName = list.filter(s => s.name.toLowerCase().includes(q) || hits(s.name));
+  const byComp = list.filter(s => !byName.includes(s) && hits(s.composition));
+  return [...byName, ...byComp];
+}
+
+function CompositionField({ value, onChange, productName, flex, placeholder, onLookup }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
 
@@ -796,9 +814,10 @@ function CompositionField({ value, onChange, productName, flex, placeholder }) {
     setErr('');
     setLoading(true);
     try {
-      const comp = await lookupComposition(productName.trim());
-      if (comp) onChange(comp);
-      else setErr('AI-ல் Composition கிடைக்கல் — நேரடியா Type பண்ணுங்க');
+      const info = await lookupProduct(productName.trim());
+      if (info.composition) onChange(info.composition);
+      onLookup?.(info);
+      if (!info.composition) setErr('AI-ல் Composition கிடைக்கல் — நேரடியா Type பண்ணுங்க');
     } catch (e) {
       setErr(e.message || 'AI Lookup தோல்வி — நேரடியா Type பண்ணுங்க');
     } finally {
@@ -815,7 +834,7 @@ function CompositionField({ value, onChange, productName, flex, placeholder }) {
           <Icon name="sparkle" size={11} color={C.blue} /> {loading ? 'தேடுது...' : 'AI-ல் தேடு'}
         </button>
       </div>
-      <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder || 'உதா: Paracetamol (650mg)'}
+      <input value={value} onChange={e => onChange(e.target.value)} list="composition-list" placeholder={placeholder || 'உதா: Paracetamol (650mg)'}
         style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5 }} />
       {err && <div style={{ fontSize: 10, color: C.coral, marginTop: 4 }}>{err}</div>}
     </div>
@@ -936,6 +955,9 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
   const [showManualEntry, setShowManualEntry] = useState(false);
   // The bill photo or PDF stays on screen; manual entry fills itself from it with AI.
   const [billPhoto, setBillPhoto] = useState(null);
+  // Product pack photos (up to 3 sides): AI fills one product line from them.
+  const [productPhotos, setProductPhotos] = useState(null);
+  const [showProductCamera, setShowProductCamera] = useState(false);
 
   return (
     <div style={{ maxWidth: 480, margin: '0 auto', minHeight: '100vh', background: C.cream }}>
@@ -962,13 +984,24 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
               </button>
             </div>
 
+            <button onClick={() => setShowProductCamera(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 14px', borderRadius: 14, border: `1.5px solid ${C.green}33`, background: C.mint, cursor: 'pointer', textAlign: 'left', marginBottom: 14 }}>
+              <div style={{ width: 36, height: 36, borderRadius: 10, background: C.green, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="camera" size={16} color={C.white} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: C.ink }}>Product Photo (3 பக்கம் வரை)</div>
+                <div style={{ fontSize: 10.5, color: C.grey }}>Pack-ன் பக்கங்களை எடுங்க: Name, Batch, Expiry, MRP, Composition AI நிரப்பும்</div>
+              </div>
+              <Icon name="arrow" size={16} color={C.green} />
+            </button>
+
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 14px' }}>
               <div style={{ flex: 1, height: 1, background: '#EEF0F4' }} />
               <span style={{ fontSize: 11, color: '#B0B8C4' }}>அல்லது</span>
               <div style={{ flex: 1, height: 1, background: '#EEF0F4' }} />
             </div>
 
-            <button onClick={() => setShowManualEntry(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 14px', borderRadius: 14, border: `1.5px solid ${C.indigo}33`, background: C.lavender, cursor: 'pointer', textAlign: 'left' }}>
+            <button onClick={() => { setBillPhoto(null); setProductPhotos(null); setShowManualEntry(true); }} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 14px', borderRadius: 14, border: `1.5px solid ${C.indigo}33`, background: C.lavender, cursor: 'pointer', textAlign: 'left' }}>
               <div style={{ width: 36, height: 36, borderRadius: 10, background: C.indigo, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Icon name="edit" size={16} color={C.white} />
               </div>
@@ -988,14 +1021,27 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
             onCapture={(dataUrl) => {
               setShowCamera(false);
               // Keep the photo or PDF on screen; manual entry reads it with AI.
-              setBillPhoto(dataUrl); setShowManualEntry(true);
+              setProductPhotos(null); setBillPhoto(dataUrl); setShowManualEntry(true);
             }}
             onClose={() => setShowCamera(false)}
           />
         )}
 
+        {showProductCamera && (
+          <CameraCaptureModal
+            title="Product Photo — 3 பக்கம் வரை"
+            maxPhotos={3}
+            onCapture={(list) => {
+              setShowProductCamera(false);
+              if (!list?.length) return;
+              setBillPhoto(null); setProductPhotos(list); setShowManualEntry(true);
+            }}
+            onClose={() => setShowProductCamera(false)}
+          />
+        )}
+
         {showManualEntry && (
-          <ManualPurchaseEntryModal photo={billPhoto} stock={stock} suppliers={suppliers}
+          <ManualPurchaseEntryModal photo={billPhoto} productPhotos={productPhotos} stock={stock} suppliers={suppliers}
             onSubmit={async (supplier, lineItems) => { await onSubmitManualPurchase(supplier, lineItems); setShowManualEntry(false); }}
             onClose={() => setShowManualEntry(false)} />
         )}
@@ -1080,7 +1126,7 @@ function PdfBillChip({ dataUrl }) {
 }
 
 // ============ MANUAL PURCHASE ENTRY (no photo — type everything directly) ============
-function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }) {
+function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo, productPhotos }) {
   const [photoBig, setPhotoBig] = useState(false);
   const [supplierId, setSupplierId] = useState('new');
   const [newSupplier, setNewSupplier] = useState({ name: '', gstin: '', address: '', phone: '' });
@@ -1091,7 +1137,33 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
   ]);
   const [submitting, setSubmitting] = useState(false);
   // AI reading of the bill photo: idle | reading | done | error code
-  const [aiState, setAiState] = useState(photo ? 'reading' : 'idle');
+  const [aiState, setAiState] = useState(photo || productPhotos?.length ? 'reading' : 'idle');
+
+  // Product pack photos (1-3 sides): fill the first line from what the pack shows.
+  useEffect(() => {
+    if (!productPhotos?.length) return;
+    let cancelled = false;
+    (async () => {
+      const { result, error } = await readProductPhotos(productPhotos);
+      if (cancelled) return;
+      if (error || !result) { setAiState(error || 'ai_failed'); return; }
+      if (!result.is_product || !(result.name || '').trim()) { setAiState('not_product'); return; }
+      const norm = (v) => String(v || '').trim().toLowerCase();
+      const matched = stock.find(st => norm(st.name) === norm(result.name));
+      const info = cleanDrugInfo(result);
+      const num = (v) => (Number(v) > 0 ? String(v) : '');
+      setLineItems([{
+        key: Date.now(), name: result.name.trim(), matchedId: matched ? matched.id : null, qty: '', rate: '',
+        mrp: num(result.mrp) || (matched ? String(matched.mrp) : ''), category: matched?.category || info.category || 'Other', gst: matched ? String(matched.gst) : '5',
+        schedule: matched?.schedule || info.schedule || 'None', batch: result.batch || '',
+        expiry: /^\d{4}-\d{2}-\d{2}$/.test(result.expiry || '') ? result.expiry : '', pack: result.pack || '', hsn: result.hsn || '',
+        mfr: result.mfr || '', composition: matched?.composition || info.composition, rack: matched?.rack || '', fromAi: true,
+      }]);
+      setAiState('done_product');
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productPhotos]);
 
   useEffect(() => {
     if (!photo) return;
@@ -1111,12 +1183,13 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
       const num = (v) => (Number(v) > 0 ? String(v) : '');
       setLineItems(result.items.filter(it => (it.name || '').trim()).map((it, i) => {
         const matched = stock.find(st => norm(st.name) === norm(it.name));
+        const info = cleanDrugInfo(it);
         return {
           key: Date.now() + i, name: it.name.trim(), matchedId: matched ? matched.id : null,
           qty: num((Number(it.qty) || 0) + (Number(it.free_qty) || 0)), rate: num(it.rate), mrp: num(it.mrp) || (matched ? String(matched.mrp) : ''),
-          category: matched?.category || 'Other', gst: num(it.gst) || '5', schedule: matched?.schedule || 'None',
+          category: matched?.category || info.category || 'Other', gst: num(it.gst) || '5', schedule: matched?.schedule || info.schedule || 'None',
           batch: it.batch || '', expiry: /^\d{4}-\d{2}-\d{2}$/.test(it.expiry || '') ? it.expiry : '', pack: it.pack || '', hsn: it.hsn || '',
-          mfr: it.mfr || '', composition: matched?.composition || '', rack: matched?.rack || '', fromAi: true,
+          mfr: it.mfr || '', composition: matched?.composition || info.composition, rack: matched?.rack || '', fromAi: true,
         };
       }));
       setAiState('done');
@@ -1139,6 +1212,19 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
   };
   const addLine = () => setLineItems(prev => [...prev, { key: Date.now(), name: '', matchedId: null, qty: '', rate: '', mrp: '', category: 'Other', gst: '5', schedule: 'None', batch: '', expiry: '', pack: '', hsn: '', mfr: '', composition: '', rack: '' }]);
   const removeLine = (key) => setLineItems(prev => prev.filter(l => l.key !== key));
+  // A new product typed by hand: look up composition, category and schedule once.
+  const autoLookup = async (line) => {
+    if (line.matchedId || line.composition.trim() || line.name.trim().length < 3 || line.lookedUp) return;
+    updateLine(line.key, { lookedUp: true });
+    try {
+      const info = await lookupProduct(line.name.trim());
+      setLineItems(prev => prev.map(l => l.key !== line.key || l.composition.trim() ? l : {
+        ...l, composition: info.composition || l.composition,
+        category: l.category === 'Other' && info.category ? info.category : l.category,
+        schedule: l.schedule === 'None' && info.schedule ? info.schedule : l.schedule,
+      }));
+    } catch { /* the AI-ல் தேடு button is still there */ }
+  };
 
   const total = lineItems.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
   const linesValid = lineItems.length > 0 && lineItems.every(l => l.name.trim() && Number(l.qty) > 0 && Number(l.rate) > 0 && (l.matchedId || Number(l.mrp) > 0));
@@ -1163,19 +1249,26 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
         <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
         <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>மேனுவலாக Purchase Entry</div>
         {photo && isPdfDataUrl(photo) && <div style={{ marginBottom: 14 }}><PdfBillChip dataUrl={photo} /></div>}
+        {productPhotos?.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+            {productPhotos.map((u, i) => <img key={i} src={u} alt={`Product ${i + 1}`} onClick={() => setPhotoBig(b => !b)} style={{ flex: 1, minWidth: 0, maxHeight: photoBig ? 'none' : 120, objectFit: 'contain', borderRadius: 10, background: '#F4F5F8', cursor: 'zoom-in' }} />)}
+          </div>
+        )}
         {photo && !isPdfDataUrl(photo) && (
           <div onClick={() => setPhotoBig(b => !b)} style={{ marginBottom: 14, cursor: 'zoom-in' }}>
             <img src={photo} alt="Bill photo" style={{ width: '100%', maxHeight: photoBig ? 'none' : 220, objectFit: 'contain', borderRadius: 12, background: '#F4F5F8' }} />
             <div style={{ fontSize: 10.5, color: C.grey, marginTop: 4 }}>Bill photo · {photoBig ? 'சிறிதாக்க' : 'பெரிதாக்க'} தொடுங்க</div>
           </div>
         )}
-        {photo && aiState !== 'idle' && (
+        {(photo || productPhotos?.length > 0) && aiState !== 'idle' && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderRadius: 12, padding: '10px 12px', marginBottom: 14, fontSize: 12, lineHeight: 1.5,
-            background: aiState === 'done' ? C.mint : aiState === 'reading' ? '#EFF4FE' : '#FFF4E5', color: C.ink }}>
+            background: aiState === 'done' || aiState === 'done_product' ? C.mint : aiState === 'reading' ? '#EFF4FE' : '#FFF4E5', color: C.ink }}>
             {aiState === 'reading' && <span style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid #C9D6F5', borderTopColor: C.blue, animation: 'spin 0.8s linear infinite', flexShrink: 0 }} />}
             <span>{{
-              reading: 'AI Bill-ஐ படிக்குது… (10-20 வினாடி)',
-              done: 'AI நிரப்பியிருக்கு. ஒவ்வொரு வரியையும் Bill-ஓட ஒப்பிட்டு சரிபார்த்துட்டு Save பண்ணுங்க.',
+              reading: productPhotos?.length ? 'AI Product photo-வை படிக்குது… (10-20 வினாடி)' : 'AI Bill-ஐ படிக்குது… (10-20 வினாடி)',
+              done_product: 'AI நிரப்பியிருக்கு. Supplier, Invoice, Qty, Rate-ஐ நீங்க போடுங்க. மத்ததை சரிபார்த்துட்டு Save பண்ணுங்க.',
+              not_product: 'இது மருந்து pack photo மாதிரி தெரியல. தெளிவான photo எடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
+              done: 'AI நிரப்பியிருக்கு. ஒவ்வொரு வரியையும் Bill-ஓட ஒப்பிட்டு சரிபார்த்துட்டு Save பண்ணுங்க. Composition, Category, Schedule AI கணிப்பு, அதையும் பாருங்க.',
               not_bill: 'இது Purchase Bill மாதிரி தெரியல. தெளிவான photo அல்லது சரியான PDF கொடுங்க, இல்லைன்னா கீழே Manual-ஆ போடுங்க.',
               no_key: 'AI இன்னும் இணைக்கப்படல (Gemini key சேர்க்கணும்). இப்போதைக்கு கீழே Manual-ஆ போடுங்க.',
               busy: 'AI இப்போ busy. கொஞ்ச நேரம் கழிச்சு மீண்டும் photo எடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
@@ -1218,7 +1311,7 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
           <div key={line.key} style={{ background: '#F7F7F9', borderRadius: 14, padding: 14, marginBottom: 10 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
               <div style={{ flex: 1 }}>
-                <input value={line.name} onChange={e => handleNameChange(line.key, e.target.value)} placeholder="Product பெயர் (உதா: Paracetamol 500mg)"
+                <input value={line.name} onChange={e => handleNameChange(line.key, e.target.value)} onBlur={() => autoLookup(line)} placeholder="Product பெயர் (உதா: Paracetamol 500mg)"
                   style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1.5px solid #EEF0F4`, fontSize: 12.5, background: C.white }} />
                 {line.name.trim() && (
                   <div style={{ fontSize: 10, fontWeight: 700, marginTop: 4, color: line.matchedId ? C.green : C.orange }}>
@@ -1241,7 +1334,8 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
 
             {!line.matchedId && (
               <>
-                <CompositionField value={line.composition} onChange={v => updateLine(line.key, { composition: v })} productName={line.name} />
+                <CompositionField value={line.composition} onChange={v => updateLine(line.key, { composition: v })} productName={line.name}
+                  onLookup={info => updateLine(line.key, { ...(info.category ? { category: info.category } : {}), ...(info.schedule ? { schedule: info.schedule } : {}) })} />
                 <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                   <FieldInput label="MFR" value={line.mfr} onChange={v => updateLine(line.key, { mfr: v })} flex />
                   <FieldInput label="Batch" value={line.batch} onChange={v => updateLine(line.key, { batch: v })} flex />
@@ -1316,7 +1410,7 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [showAddDoctor, setShowAddDoctor] = useState(false);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
-  const filtered = stock.filter(s => s.name.toLowerCase().includes(search.toLowerCase()) && s.qty > 0);
+  const filtered = matchStock(stock.filter(s => s.qty > 0), search);
 
   const quickAddAndCart = async (product) => {
     const created = await onAddProduct(product);
@@ -1397,7 +1491,7 @@ function BillingScreen({ stock, cart, addToCart, updateCartQty, removeFromCart, 
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <div style={{ position: 'relative', flex: 1 }}>
             <div style={{ position: 'absolute', left: 14, top: 13 }}><Icon name="search" size={16} color={C.grey} /></div>
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Medicine பெயர் Type பண்ணுங்க..." style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px 12px 40px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white }} />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Medicine பெயர் அல்லது Composition Type பண்ணுங்க..." style={{ width: '100%', boxSizing: 'border-box', padding: '12px 14px 12px 40px', borderRadius: 14, border: `1.5px solid #EEF0F4`, fontSize: 13.5, background: C.white }} />
           </div>
           <button onClick={() => setShowQuickAdd(true)} title="புது Medicine உடனே சேர்" style={{ width: 44, borderRadius: 14, border: 'none', background: C.blue, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
             <Icon name="plus" size={18} color={C.white} />
@@ -1721,7 +1815,7 @@ function StockScreen({ stock, bills, onBack, initialFilter, reorderList, addToRe
 
   const searching = search.trim().length > 0;
   const flatFiltered = searching
-    ? stock.filter(s => s.name.toLowerCase().includes(search.trim().toLowerCase()))
+    ? matchStock(stock, search)
     : quickFilter === 'low' ? stock.filter(isLow)
     : quickFilter === 'expiring' ? stock.filter(s => expiryDays(s) < EXPIRY_WARNING_DAYS)
     : null;
@@ -1877,7 +1971,7 @@ function WriteOffModal({ stock, onSubmit, onClose }) {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const suggestions = search.trim() && !selected ? stock.filter(s => s.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 8) : [];
+  const suggestions = search.trim() && !selected ? matchStock(stock, search).slice(0, 8) : [];
   const pickProduct = (p) => { setSelected(p); setSearch(p.name); };
   const qtyNum = Number(qty);
   const canSubmit = selected && qtyNum > 0 && qtyNum <= selected.qty && !submitting;

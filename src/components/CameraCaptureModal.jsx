@@ -4,7 +4,11 @@ import { C, Icon } from '../lib/constants.jsx';
 // Full-screen camera capture: live getUserMedia preview -> capture to JPEG data URL,
 // with a gallery file-picker fallback (also used when the camera is unavailable/denied).
 // allowPdf: the gallery picker also offers PDF files (supplier bills often come as PDFs).
-export default function CameraCaptureModal({ title = 'Photo எடு', onCapture, onClose, allowPdf = false }) {
+// maxPhotos > 1: collect up to that many photos (camera shots and/or gallery
+// picks) and return them as an array with onCapture(array).
+export default function CameraCaptureModal({ title = 'Photo எடு', onCapture, onClose, allowPdf = false, maxPhotos = 1 }) {
+  const multi = maxPhotos > 1;
+  const [shots, setShots] = useState([]);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -92,25 +96,48 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
     startCamera();
   };
 
+  const finishMulti = (list) => { stopStream(); onCapture(list); };
   const confirmCaptured = () => {
-    stopStream();
-    onCapture(capturedUrl);
+    if (!multi) { stopStream(); onCapture(capturedUrl); return; }
+    const next = [...shots, capturedUrl];
+    setShots(next);
+    setCapturedUrl(null);
+    if (next.length >= maxPhotos) finishMulti(next);
+    else startCamera();
   };
 
-  const handleFile = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const readFile = (file) => new Promise((resolve) => {
     const reader = new FileReader();
-    reader.onload = () => { stopStream(); onCapture(reader.result); };
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => resolve(null);
     reader.readAsDataURL(file);
+  });
+  const handleFile = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    if (!multi) { const url = await readFile(files[0]); if (url) { stopStream(); onCapture(url); } return; }
+    const urls = (await Promise.all(files.slice(0, maxPhotos - shots.length).map(readFile))).filter(Boolean);
+    const next = [...shots, ...urls];
+    setShots(next);
+    if (next.length >= maxPhotos) finishMulti(next);
   };
 
   const handleClose = () => { stopStream(); onClose(); };
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(10,10,14,0.95)', zIndex: 400, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-      <input ref={fileInputRef} type="file" accept={allowPdf ? 'image/*,application/pdf,.pdf' : 'image/*'} onChange={handleFile} style={{ display: 'none' }} />
-      <div style={{ color: C.white, fontSize: 14, fontWeight: 700, marginBottom: 14 }}>{title}</div>
+      <input ref={fileInputRef} type="file" accept={allowPdf ? 'image/*,application/pdf,.pdf' : 'image/*'} multiple={multi} onChange={handleFile} style={{ display: 'none' }} />
+      <div style={{ color: C.white, fontSize: 14, fontWeight: 700, marginBottom: multi ? 6 : 14 }}>{title}</div>
+      {multi && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          {shots.map((u, i) => <img key={i} src={u} alt={`${i + 1}`} style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8, border: `2px solid ${C.white}` }} />)}
+          <span style={{ color: 'rgba(255,255,255,0.8)', fontSize: 12 }}>{shots.length}/{maxPhotos} பக்கம்</span>
+          {shots.length > 0 && (
+            <button onClick={() => finishMulti(shots)} style={{ background: C.green, color: C.white, border: 'none', borderRadius: 18, padding: '8px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>முடிந்தது ({shots.length})</button>
+          )}
+        </div>
+      )}
 
       {error && (
         <div style={{ background: C.white, borderRadius: 16, padding: 22, maxWidth: 340, width: '100%', textAlign: 'center' }}>
@@ -160,7 +187,7 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
           <img src={capturedUrl} alt="captured" style={{ width: '100%', maxWidth: 380, borderRadius: 18, objectFit: 'cover' }} />
           <div style={{ display: 'flex', gap: 12, marginTop: 20, width: '100%', maxWidth: 380 }}>
             <button onClick={retake} style={{ flex: 1, padding: 14, borderRadius: 12, border: `1.5px solid ${C.white}`, background: 'none', color: C.white, fontWeight: 700, cursor: 'pointer' }}>மறுபடியும் எடு</button>
-            <button onClick={confirmCaptured} style={{ flex: 1, padding: 14, borderRadius: 12, border: 'none', background: C.green, color: C.white, fontWeight: 700, cursor: 'pointer' }}>Use பண்ணு</button>
+            <button onClick={confirmCaptured} style={{ flex: 1, padding: 14, borderRadius: 12, border: 'none', background: C.green, color: C.white, fontWeight: 700, cursor: 'pointer' }}>{multi && shots.length + 1 < maxPhotos ? 'சரி, அடுத்த பக்கம்' : 'Use பண்ணு'}</button>
           </div>
         </>
       )}
