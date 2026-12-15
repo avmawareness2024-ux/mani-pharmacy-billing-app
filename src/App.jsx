@@ -12,7 +12,7 @@ import ShopSetupWizard from './components/ShopSetupWizard.jsx';
 import ReportsCenter from './components/ReportsCenter.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
 import { buildReceiptEscPos, buildPlainTextEscPos, shopHeaderLines, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
-import { lookupComposition, readBillPhoto } from './lib/ai.js';
+import { lookupComposition, readBillPhoto, isPdfDataUrl, openPdfDataUrl } from './lib/ai.js';
 
 // The current shop's profile, for screens deep in the tree (share text, order page).
 const ShopContext = createContext({});
@@ -934,8 +934,7 @@ function CompanyProfileScreen({ profile, onSave, onBack }) {
 function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto, onScan, onConfirm, onBack, stock, suppliers, onSubmitManualPurchase }) {
   const [showCamera, setShowCamera] = useState(false);
   const [showManualEntry, setShowManualEntry] = useState(false);
-  // Multi-shop: reading the bill photo automatically isn't built yet, so the
-  // photo is kept on screen and the items are typed in manual entry.
+  // The bill photo or PDF stays on screen; manual entry fills itself from it with AI.
   const [billPhoto, setBillPhoto] = useState(null);
 
   return (
@@ -944,8 +943,10 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
       <div style={{ padding: 20 }}>
         {billPhoto && (
           <div style={{ background: C.white, borderRadius: 14, padding: 10, marginBottom: 14, boxShadow: '0 4px 14px rgba(0,0,0,0.06)' }}>
-            <img src={billPhoto} alt="Bill" style={{ width: '100%', borderRadius: 10, maxHeight: 260, objectFit: 'contain', background: '#F4F5F8' }} />
-            <div style={{ fontSize: 11.5, color: C.grey, marginTop: 8, lineHeight: 1.5 }}>Photo-வை பார்த்து Items-ஐ Manual Entry-ல போடுங்க. Photo-வை தானா படிக்கிற வசதி விரைவில் வரும்.</div>
+            {isPdfDataUrl(billPhoto)
+              ? <PdfBillChip dataUrl={billPhoto} />
+              : <img src={billPhoto} alt="Bill" style={{ width: '100%', borderRadius: 10, maxHeight: 260, objectFit: 'contain', background: '#F4F5F8' }} />}
+            <div style={{ fontSize: 11.5, color: C.grey, marginTop: 8, lineHeight: 1.5 }}>AI நிரப்பிய Items-ஐ Bill-ஓட ஒப்பிட்டு சரிபார்த்துட்டு Save பண்ணுங்க.</div>
           </div>
         )}
         {scanState === 'idle' && (
@@ -983,10 +984,10 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
         {showCamera && (
           <CameraCaptureModal
             title="Purchase Bill Photo எடு"
+            allowPdf
             onCapture={(dataUrl) => {
               setShowCamera(false);
-              // Reading the bill photo automatically isn't built yet: keep the
-              // photo on screen and type the items in manual entry.
+              // Keep the photo or PDF on screen; manual entry reads it with AI.
               setBillPhoto(dataUrl); setShowManualEntry(true);
             }}
             onClose={() => setShowCamera(false)}
@@ -1063,6 +1064,17 @@ function PurchaseScreen({ scanState, scannedItems, scannedSupplier, scannedPhoto
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// A PDF bill can't be shown as a picture here: show a card that opens it.
+function PdfBillChip({ dataUrl }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 12, background: '#F4F5F8' }}>
+      <div style={{ width: 40, height: 48, borderRadius: 6, background: C.coral, color: C.white, fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>PDF</div>
+      <div style={{ flex: 1, fontSize: 12.5, fontWeight: 700, color: C.ink }}>PDF Bill சேர்த்தாச்சு</div>
+      <button onClick={(e) => { e.stopPropagation(); openPdfDataUrl(dataUrl); }} style={{ background: C.white, border: `1.5px solid ${C.indigo}33`, color: C.indigo, borderRadius: 10, padding: '8px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>திற</button>
     </div>
   );
 }
@@ -1150,7 +1162,8 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
       <div style={{ background: C.white, borderRadius: '24px 24px 0 0', width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', padding: 20 }}>
         <div style={{ width: 40, height: 4, background: '#DDE1EA', borderRadius: 4, margin: '0 auto 18px' }} />
         <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 16, fontWeight: 700, marginBottom: 14 }}>மேனுவலாக Purchase Entry</div>
-        {photo && (
+        {photo && isPdfDataUrl(photo) && <div style={{ marginBottom: 14 }}><PdfBillChip dataUrl={photo} /></div>}
+        {photo && !isPdfDataUrl(photo) && (
           <div onClick={() => setPhotoBig(b => !b)} style={{ marginBottom: 14, cursor: 'zoom-in' }}>
             <img src={photo} alt="Bill photo" style={{ width: '100%', maxHeight: photoBig ? 'none' : 220, objectFit: 'contain', borderRadius: 12, background: '#F4F5F8' }} />
             <div style={{ fontSize: 10.5, color: C.grey, marginTop: 4 }}>Bill photo · {photoBig ? 'சிறிதாக்க' : 'பெரிதாக்க'} தொடுங்க</div>
@@ -1163,10 +1176,11 @@ function ManualPurchaseEntryModal({ stock, suppliers, onSubmit, onClose, photo }
             <span>{{
               reading: 'AI Bill-ஐ படிக்குது… (10-20 வினாடி)',
               done: 'AI நிரப்பியிருக்கு. ஒவ்வொரு வரியையும் Bill-ஓட ஒப்பிட்டு சரிபார்த்துட்டு Save பண்ணுங்க.',
-              not_bill: 'இது Purchase Bill மாதிரி தெரியல. தெளிவான photo எடுங்க, இல்லைன்னா கீழே Manual-ஆ போடுங்க.',
+              not_bill: 'இது Purchase Bill மாதிரி தெரியல. தெளிவான photo அல்லது சரியான PDF கொடுங்க, இல்லைன்னா கீழே Manual-ஆ போடுங்க.',
               no_key: 'AI இன்னும் இணைக்கப்படல (Gemini key சேர்க்கணும்). இப்போதைக்கு கீழே Manual-ஆ போடுங்க.',
               busy: 'AI இப்போ busy. கொஞ்ச நேரம் கழிச்சு மீண்டும் photo எடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
               network: 'Internet பிரச்சனை. Manual-ஆ போடுங்க அல்லது மீண்டும் முயற்சி பண்ணுங்க.',
+              too_big: 'File ரொம்ப பெருசு (6 MB-க்கு மேல). சின்ன PDF அல்லது photo கொடுங்க, இல்லைன்னா Manual-ஆ போடுங்க.',
             }[aiState] || 'AI படிக்க முடியல. கீழே Manual-ஆ போடுங்க.'}</span>
             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
           </div>

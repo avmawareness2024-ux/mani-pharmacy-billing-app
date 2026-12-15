@@ -3,7 +3,8 @@ import { C, Icon } from '../lib/constants.jsx';
 
 // Full-screen camera capture: live getUserMedia preview -> capture to JPEG data URL,
 // with a gallery file-picker fallback (also used when the camera is unavailable/denied).
-export default function CameraCaptureModal({ title = 'Photo எடு', onCapture, onClose }) {
+// allowPdf: the gallery picker also offers PDF files (supplier bills often come as PDFs).
+export default function CameraCaptureModal({ title = 'Photo எடு', onCapture, onClose, allowPdf = false }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -108,7 +109,7 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(10,10,14,0.95)', zIndex: 400, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-      <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFile} style={{ display: 'none' }} />
+      <input ref={fileInputRef} type="file" accept={allowPdf ? 'image/*,application/pdf,.pdf' : 'image/*'} onChange={handleFile} style={{ display: 'none' }} />
       <div style={{ color: C.white, fontSize: 14, fontWeight: 700, marginBottom: 14 }}>{title}</div>
 
       {error && (
@@ -116,7 +117,7 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
           <Icon name="alert" size={28} color={C.coral} />
           <div style={{ fontSize: 12.5, color: C.ink, marginTop: 10, lineHeight: 1.6 }}>{error}</div>
           <button onClick={() => fileInputRef.current?.click()} style={{ marginTop: 16, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, background: C.green, color: C.white, border: 'none', borderRadius: 12, padding: 13, fontWeight: 700, cursor: 'pointer' }}>
-            <Icon name="gallery" size={16} color={C.white} /> Gallery-ல் இருந்து Choose பண்ணு
+            <Icon name="gallery" size={16} color={C.white} /> Gallery-ல் இருந்து Choose பண்ணு{allowPdf ? ' (Photo / PDF)' : ''}
           </button>
           <button onClick={handleClose} style={{ marginTop: 10, width: '100%', background: 'none', border: 'none', color: C.grey, padding: 10, cursor: 'pointer' }}>மூடு</button>
         </div>
@@ -142,14 +143,14 @@ export default function CameraCaptureModal({ title = 'Photo எடு', onCaptur
               <Icon name="x" size={18} color={C.white} />
             </button>
           </div>
-          <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, marginTop: 10 }}>Gallery · Capture · Close</div>
+          <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, marginTop: 10 }}>{allowPdf ? 'Gallery / PDF' : 'Gallery'} · Capture · Close</div>
           {devices.length > 1 && (
             <button onClick={switchCamera} style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8, background: C.white, color: C.ink, border: 'none', borderRadius: 22, padding: '10px 18px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}>
               <Icon name="camera" size={15} color={C.indigo} /> Camera மாற்று ({devices.findIndex(d => d.deviceId === deviceId) + 1}/{devices.length})
             </button>
           )}
           <div style={{ color: 'rgba(255,255,255,0.75)', fontSize: 11.5, marginTop: 12, maxWidth: 340, textAlign: 'center', lineHeight: 1.6 }}>
-            படம் வரலையா? {devices.length > 1 ? '"Camera மாற்று" அழுத்துங்க, அல்லது ' : ''}இடது பக்க Gallery button-ல ஏற்கனவே எடுத்த photo-வை choose பண்ணுங்க.
+            படம் வரலையா? {devices.length > 1 ? '"Camera மாற்று" அழுத்துங்க, அல்லது ' : ''}இடது பக்க Gallery button-ல ஏற்கனவே எடுத்த photo{allowPdf ? ' அல்லது download பண்ண PDF bill' : ''}-ஐ choose பண்ணுங்க.
           </div>
         </>
       )}

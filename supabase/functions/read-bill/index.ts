@@ -52,14 +52,14 @@ const SCHEMA = {
   required: ['is_bill', 'items'],
 };
 
-const PROMPT = `This photo should be a purchase invoice that an Indian pharmacy received from its medicine distributor.
+const PROMPT = `This photo or PDF should be a purchase invoice that an Indian pharmacy received from its medicine distributor.
 Read every product line and the supplier header exactly as printed. Rules:
 - Do not guess. Leave a field empty (or 0 for numbers) when it is not printed or not readable.
 - qty is the billed quantity in packs; put free/scheme quantity in free_qty.
 - rate is the purchase rate per pack before GST; mrp is the MRP per pack.
 - Expiry like 03/27 or 03/2027 becomes 2027-03-01.
 - invoice_date as YYYY-MM-DD.
-- If the photo is not such a bill, set is_bill to false and return no items.`;
+- If it is not such a bill, set is_bill to false and return no items.`;
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
 
   let image = '';
   try { ({ image } = await req.json()); } catch { return json({ error: 'bad_request' }, 400); }
-  const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(image || '');
+  const m = /^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,(.+)$/.exec(image || '');
   if (!m) return json({ error: 'bad_image' }, 400);
   if (m[2].length > 8_000_000) return json({ error: 'too_big' }, 413);
 
