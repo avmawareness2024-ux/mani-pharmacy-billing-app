@@ -28,7 +28,12 @@ export default function LoginScreen() {
         }
       }
     } catch (err) {
-      setError(err.message || 'ஏதோ தவறு நடந்தது');
+      const m = err.message || '';
+      if (/not confirmed/i.test(m)) setError('Email இன்னும் உறுதி ஆகல. Email-ல வந்த link-ஐ அழுத்திட்டு மீண்டும் Sign In பண்ணுங்க.');
+      else if (/invalid login/i.test(m)) setError('Email அல்லது Password தவறு. Account உருவாக்கும்போது போட்ட Password-ஐயே போடுங்க.');
+      else if (/already registered/i.test(m)) setError('இந்த Email-ல ஏற்கனவே Account இருக்கு. Sign In பண்ணுங்க.');
+      else if (/rate limit|security purposes/i.test(m)) setError('கொஞ்ச நேரம் கழிச்சு மீண்டும் முயற்சி பண்ணுங்க.');
+      else setError(m || 'ஏதோ தவறு நடந்தது');
     } finally {
       setLoading(false);
     }
