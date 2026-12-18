@@ -12,6 +12,8 @@ import ShopSetupWizard from './components/ShopSetupWizard.jsx';
 import ReportsCenter from './components/ReportsCenter.jsx';
 import CameraCaptureModal from './components/CameraCaptureModal.jsx';
 import { buildReceiptEscPos, buildPlainTextEscPos, shopHeaderLines, printViaBluetooth, printViaUsb, isBluetoothSupported, isUsbSupported } from './lib/printing.js';
+import { istToday, istDay, recordIstDay, manualSaleIstDay } from './lib/dates.js';
+import { billGst } from './lib/gst.js';
 import { lookupProduct, readBillPhoto, readProductPhotos, cleanDrugInfo, isPdfDataUrl, openPdfDataUrl } from './lib/ai.js';
 
 // The current shop's profile, for screens deep in the tree (share text, order page).
@@ -583,27 +585,23 @@ function SplashScreen({ text, isError }) {
 }
 
 // ============ PIN GATE — Admin (full access) vs Pharmacist (no Reports) ============
-// Single-shop mode keeps the original fixed PINs. Multi-shop mode checks the
-// shop's own PINs on the server (5 wrong tries lock the screen for 15 minutes).
+// Both modes check the PIN on the server, where it is stored only as a hash
+// (5 wrong tries lock the screen for 15 minutes). No PIN is kept in this code.
 function PinGateScreen({ onUnlock, shopName, onSignOut }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
+  const [needsFirstPins, setNeedsFirstPins] = useState(false);
 
   const fail = (msg) => { setError(msg); setTimeout(() => setPin(''), 400); };
 
   const checkPin = async (value) => {
-    if (!MULTI_SHOP) {
-      if (value === '1234') onUnlock('admin');
-      else if (value === '4321') onUnlock('pharmacist');
-      else fail('தவறான PIN — மீண்டும் முயற்சி பண்ணுங்க');
-      return;
-    }
     setChecking(true);
-    const { data, error: rpcErr } = await supabase.rpc(tbl('verify_pin'), { p_pin: value });
+    const { data, error: rpcErr } = await supabase.rpc(MULTI_SHOP ? tbl('verify_pin') : 'mani_verify_pin', { p_pin: value });
     setChecking(false);
     if (rpcErr) { console.error(rpcErr); fail('Server-ஐ அணுக முடியவில்லை — Internet பார்த்து மீண்டும் முயற்சி பண்ணுங்க'); return; }
     if (data === 'admin' || data === 'pharmacist') onUnlock(data);
+    else if (data === 'unset') { setPin(''); setNeedsFirstPins(true); }
     else if (data === 'locked') fail('பல தவறான PIN — 15 நிமிடம் கழித்து முயற்சி பண்ணுங்க');
     else fail('தவறான PIN — மீண்டும் முயற்சி பண்ணுங்க');
   };
@@ -616,6 +614,8 @@ function PinGateScreen({ onUnlock, shopName, onSignOut }) {
     if (next.length === 4) checkPin(next);
   };
   const handleBackspace = () => { setError(''); setPin(pin.slice(0, -1)); };
+
+  if (needsFirstPins) return <FirstPinSetup onDone={() => setNeedsFirstPins(false)} />;
 
   return (
     <div style={{ minHeight: '100vh', background: `linear-gradient(135deg, ${C.indigo} 0%, ${C.indigoDeep} 100%)`, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, fontFamily: "'Poppins', system-ui, sans-serif" }}>
@@ -653,6 +653,38 @@ function PinGateScreen({ onUnlock, shopName, onSignOut }) {
   );
 }
 
+// First time only (single-shop): no PINs are saved on the server yet, so the
+// owner chooses the Admin and Pharmacist PINs. After this, the normal PIN screen shows.
+function FirstPinSetup({ onDone }) {
+  const [adminPin, setAdminPin] = useState('');
+  const [pharmPin, setPharmPin] = useState('');
+  const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+  const digits = (v) => v.replace(/[^0-9]/g, '').slice(0, 4);
+  const ready = adminPin.length === 4 && pharmPin.length === 4 && adminPin !== pharmPin;
+  const save = async () => {
+    setSaving(true); setMsg('');
+    const { data, error } = await supabase.rpc('mani_set_first_pins', { p_admin_pin: adminPin, p_pharmacist_pin: pharmPin });
+    setSaving(false);
+    if (error) { console.error(error); setMsg('Server-ஐ அணுக முடியவில்லை — Internet பார்த்து மீண்டும் முயற்சி பண்ணுங்க'); return; }
+    if (data) onDone();
+    else setMsg('Save ஆகவில்லை — PIN-கள் ஏற்கனவே அமைக்கப்பட்டிருக்கலாம். பின்னால போய் PIN போடுங்க.');
+  };
+  return (
+    <div style={{ minHeight: '100vh', background: `linear-gradient(135deg, ${C.indigo} 0%, ${C.indigoDeep} 100%)`, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20, fontFamily: "'Poppins', system-ui, sans-serif" }}>
+      <div style={{ width: '100%', maxWidth: 340, background: C.white, borderRadius: 24, padding: '28px 24px', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' }}>
+        <div style={{ fontFamily: "'Baloo 2', sans-serif", fontSize: 18, fontWeight: 700, color: C.ink, marginBottom: 4, textAlign: 'center' }}>புது PIN அமையுங்க</div>
+        <div style={{ color: C.grey, fontSize: 12, marginBottom: 18, textAlign: 'center' }}>முதல் தடவை மட்டும். பழைய PIN இனி வேலை செய்யாது.</div>
+        <FieldInput numeric label="Admin PIN (4 எண்)" value={adminPin} onChange={v => setAdminPin(digits(v))} placeholder="••••" />
+        <FieldInput numeric label="Pharmacist PIN (4 எண்)" value={pharmPin} onChange={v => setPharmPin(digits(v))} placeholder="••••" />
+        {adminPin.length === 4 && adminPin === pharmPin && <div style={{ fontSize: 11.5, color: C.coral, marginBottom: 8 }}>இரண்டு PIN-உம் வேற வேறயா இருக்கணும்</div>}
+        {msg && <div style={{ fontSize: 11.5, color: C.coral, marginBottom: 8 }}>{msg}</div>}
+        <button type="button" disabled={!ready || saving} onClick={save} style={{ width: '100%', background: ready ? C.indigo : '#C3C8D6', color: C.white, border: 'none', borderRadius: 12, padding: 12, fontSize: 13.5, fontWeight: 700, cursor: ready ? 'pointer' : 'default' }}>{saving ? 'Save ஆகுது...' : 'PIN Save'}</button>
+      </div>
+    </div>
+  );
+}
+
 // ============ SHARED: TOP BAR ============
 function TopBar({ title, onBack, right }) {
   return (
@@ -675,7 +707,8 @@ function HomeScreen({ stock, bills, setScreen, showCoach, setShowCoach, onSignOu
   const soldLast30 = computeSoldLast30Days(bills);
   const lowStock = stock.filter(s => s.qty < (soldLast30[s.id] || 0)).length;
   const expiring = stock.filter(s => (new Date(s.expiry) - new Date()) / 86400000 < EXPIRY_WARNING_DAYS).length;
-  const todaySales = bills.reduce((s, b) => s + b.total, 0);
+  const today = istToday();
+  const todaySales = bills.filter(b => recordIstDay(b) === today).reduce((s, b) => s + b.total, 0);
   const isAdmin = role === 'admin';
 
   return (
@@ -866,7 +899,7 @@ function PinChangeBox() {
   const digits = (v) => v.replace(/[^0-9]/g, '').slice(0, 4);
   const submit = async () => {
     setMsg('');
-    const { data, error } = await supabase.rpc(tbl('change_pin'), { p_admin_pin: adminPin, p_role: who, p_new_pin: newPin });
+    const { data, error } = await supabase.rpc(MULTI_SHOP ? tbl('change_pin') : 'mani_change_pin', { p_admin_pin: adminPin, p_role: who, p_new_pin: newPin });
     if (error) { console.error(error); setMsg('Server-ஐ அணுக முடியவில்லை'); return; }
     if (data) { setMsg('PIN மாற்றப்பட்டது'); setAdminPin(''); setNewPin(''); }
     else setMsg('மாற்ற முடியவில்லை — Admin PIN சரியா, புது PIN மற்ற PIN-ஐ விட வேறா என்று பாருங்க');
@@ -950,9 +983,9 @@ function CompanyProfileScreen({ profile, onSave, onBack }) {
                 <button key={k} type="button" onClick={() => set('billPaper', k)} style={{ flex: 1, padding: '9px 4px', borderRadius: 10, border: `1.5px solid ${form.billPaper === k ? C.blue : '#EEF0F4'}`, background: form.billPaper === k ? '#EFF4FE' : C.white, fontSize: 11.5, fontWeight: 700, color: C.ink, cursor: 'pointer' }}>{l}</button>
               ))}
             </div>
-            <PinChangeBox />
           </>
         )}
+        <PinChangeBox />
 
         <button disabled={!form.name} onClick={handleSave} style={{ width: '100%', background: !form.name ? '#C3C8D6' : C.blue, color: C.white, border: 'none', borderRadius: 14, padding: '14px', fontSize: 14, fontWeight: 700, cursor: !form.name ? 'default' : 'pointer', marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           {saved ? <><Icon name="check" size={16} color={C.white} /> Save ஆனது!</> : 'Profile Save பண்ணு'}
@@ -2569,12 +2602,16 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
   const [showShare, setShowShare] = useState(false);
   const [showSalesForm, setShowSalesForm] = useState(false);
 
-  const billSales = bills.reduce((s, b) => s + b.total, 0);
-  const manualSalesTotal = manualSales.reduce((s, m) => s + m.amount, 0);
+  // This screen is "today": today's bills and manual sales (India time) against today's share of expenses.
+  const today = istToday();
+  const todayBills = bills.filter(b => recordIstDay(b) === today);
+  const todayManual = manualSales.filter(m => manualSaleIstDay(m) === today);
+  const billSales = todayBills.reduce((s, b) => s + b.total, 0);
+  const manualSalesTotal = todayManual.reduce((s, m) => s + m.amount, 0);
   const totalSales = billSales + manualSalesTotal;
   const stockValue = stock.reduce((s, x) => s + x.qty * x.rate, 0);
 
-  const billCogs = bills.reduce((sum, b) => sum + b.items.reduce((s, it) => {
+  const billCogs = todayBills.reduce((sum, b) => sum + b.items.reduce((s, it) => {
     const stockItem = stock.find(x => x.id === it.id);
     return s + (stockItem ? stockItem.rate * it.saleQty : it.mrp * 0.75 * it.saleQty);
   }, 0), 0);
@@ -2590,9 +2627,8 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
 
   // Real sales for the last 7 days (today last)
   const trend = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(); d.setDate(d.getDate() - (6 - i));
-    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return bills.filter(b => { const t = b.createdAt ? new Date(b.createdAt) : null; if (!t) return b.dateISO === day; return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}` === day; }).reduce((s, b) => s + b.total, 0);
+    const day = istDay(new Date(Date.now() - (6 - i) * 86400000));
+    return bills.filter(b => recordIstDay(b) === day).reduce((s, b) => s + b.total, 0);
   });
   const trendMax = Math.max(...trend, 1);
 
@@ -2645,7 +2681,7 @@ function ReportsScreen({ bills, stock, expenses, onAddExpense, onRemoveExpense, 
 
         {/* Sales - Expense - Profit breakdown */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
-          <StatBox label={`மொத்த Sales${manualSalesTotal > 0 ? ' (+Manual)' : ''}`} value={`₹${totalSales.toFixed(0)}`} accent={C.blue} icon="trend" />
+          <StatBox label={`இன்று Sales${manualSalesTotal > 0 ? ' (+Manual)' : ''}`} value={`₹${totalSales.toFixed(0)}`} accent={C.blue} icon="trend" />
           <StatBox label="Purchase Cost" value={`₹${cogs.toFixed(0)}`} accent={C.orange} icon="box" />
           <StatBox label="இன்று Expense" value={`₹${dailyExpenseTotal.toFixed(0)}`} accent={C.coral} icon="money" />
           <StatBox label="Stock Value" value={`₹${stockValue.toFixed(0)}`} accent={C.green} icon="box" />
@@ -3000,8 +3036,8 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
               <div key={i} style={{ display: 'flex', justifyContent: 'space-between' }}><span>{it.name} x{it.saleQty}{it.schedule && it.schedule !== 'None' ? ` [${it.schedule}]` : ''}</span><span>₹{(it.mrp * it.saleQty).toFixed(0)}</span></div>
             ))}
             <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>CGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>SGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>CGST</span><span>₹{billGst(bill).cgst.toFixed(2)}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#666' }}><span>SGST</span><span>₹{billGst(bill).sgst.toFixed(2)}</span></div>
             <div style={{ borderTop: '1px dashed #999', margin: '8px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}><span>TOTAL</span><span>₹{bill.total.toFixed(2)}</span></div>
             {companyProfile?.pharmacistName && <div style={{ fontSize: 10, color: '#666', marginTop: 6 }}>Pharmacist: {companyProfile.pharmacistName}</div>}
@@ -3034,8 +3070,8 @@ function PrintPreviewModal({ bill, printMode, setPrintMode, onClose, companyProf
               ))}</tbody>
             </table>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end', fontSize: 11.5 }}>
-              <div style={{ display: 'flex', gap: 20, color: C.grey }}><span>CGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
-              <div style={{ display: 'flex', gap: 20, color: C.grey }}><span>SGST</span><span>₹{(bill.total * 0.025 / 1.05).toFixed(2)}</span></div>
+              <div style={{ display: 'flex', gap: 20, color: C.grey }}><span>CGST</span><span>₹{billGst(bill).cgst.toFixed(2)}</span></div>
+              <div style={{ display: 'flex', gap: 20, color: C.grey }}><span>SGST</span><span>₹{billGst(bill).sgst.toFixed(2)}</span></div>
               <div style={{ display: 'flex', gap: 20, fontWeight: 800, fontSize: 14, color: C.indigo, marginTop: 4 }}><span>TOTAL</span><span>₹{bill.total.toFixed(2)}</span></div>
             </div>
             <div style={{ marginTop: 16, fontSize: 9.5, color: C.grey, textAlign: 'center' }}>{companyProfile?.tagline || 'உங்கள் ஆரோக்கியம் எங்கள் பொறுப்பு'}</div>

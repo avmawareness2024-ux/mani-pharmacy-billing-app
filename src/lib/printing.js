@@ -1,3 +1,4 @@
+import { billGst } from './gst.js';
 // Real thermal-printer support: ESC/POS command building + Web Bluetooth / WebUSB
 // transport. No backend involved — everything happens directly from the browser.
 //
@@ -82,9 +83,9 @@ export function buildReceiptEscPos(bill, profile = {}) {
     parts.push(bytes(priceLine(label.slice(0, LINE_WIDTH - 10), it.mrp * it.saleQty)));
   });
   parts.push(bytes(divider));
-  const gst = (bill.total * 0.025) / 1.05;
-  parts.push(bytes(priceLine('CGST', gst)));
-  parts.push(bytes(priceLine('SGST', gst)));
+  const gst = billGst(bill);
+  parts.push(bytes(priceLine('CGST', gst.cgst)));
+  parts.push(bytes(priceLine('SGST', gst.sgst)));
   parts.push(bytes(divider));
   parts.push(CMD.boldOn, bytes(priceLine('TOTAL', bill.total)), CMD.boldOff);
   if (profile.pharmacistName) parts.push(bytes(`Pharmacist: ${profile.pharmacistName}\n`));
